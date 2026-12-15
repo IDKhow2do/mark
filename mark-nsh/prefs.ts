@@ -56,15 +56,16 @@ export const GLOBAL_KEYS = SHORTCUTS.filter((k) => k.group !== "snip").map((k) =
 export const SNIP_KEYS = SHORTCUTS.filter((k) => k.group === "snip").map((k) => k.name as SnipKey);
 
 export type Prefs = { keys: Keys; talk: TalkKey; lang: Lang; channel: Channel };
-// 默认：开始标注 ⌥⌘M；截图 ⌥⌘A（Windows Ctrl+Alt+A）：同一组修饰键，好记；A 是国内截图工具的老习惯（QQ、微信在 Windows 上就是 Ctrl+Alt+A），
-// 不碰系统截屏的 ⇧⌘3/4/5，也不撞微信在 Mac 上的 ⌃⌘A。文字标注、截图并钉住是它俩再加 ⇧。
+// 默认：开始标注 ⌥⌘M；截图在 macOS 上是 ⌥W（用户定的，一只手按得到），Windows 仍是 Ctrl+Alt+A（Alt+W 是许多应用「窗口」菜单的键，国内截图工具的老习惯也是它）。
+// 都不碰系统截屏的 ⇧⌘3/4/5，也不撞微信在 Mac 上的 ⌃⌘A。文字标注、截图并钉住是它俩再加 ⇧。
 // 钉住剪贴板、交出去、新建组、打开项目面板先不设：顺手的 ⌥⌘V / ⌥⌘C / ⌥⌘P / ⌥⌘L 都是访达或常用应用自己的键，全局一占就把它们挡了。
 // 截图里的工具按首字母：R 矩形（形状）、A 箭头、P 画笔、T 文字、N 编号、M 打码、E 橡皮擦；批注这张图是 ⌘↩（回车是复制，加 ⌘ 是「记成一条」）
+const mac = platform.os === "macos";
 export const DEFAULT_KEYS: Keys = {
   start: "mod+alt+m",
   textMark: "alt+shift+mod+m",
-  shot: "mod+alt+a",
-  shotPin: "alt+shift+mod+a",
+  shot: mac ? "alt+w" : "mod+alt+a",
+  shotPin: mac ? "alt+shift+w" : "alt+shift+mod+a",
   pinClip: "",
   handOff: "",
   newGroup: "",
@@ -80,7 +81,8 @@ export const DEFAULT_KEYS: Keys = {
 };
 export const DEFAULTS: Prefs = { keys: DEFAULT_KEYS, talk: "control", lang: "zh-CN", channel: "stable" };
 const KEY = "mark.settings";
-const mac = platform.os === "macos";
+// 旧版 macOS 的截图默认键：存下的还是它，当作没改过，换成新的默认
+const OLD_MAC_DEFAULTS: Partial<Keys> = { shot: "mod+alt+a", shotPin: "alt+shift+mod+a" };
 
 export const prefs = signal<Prefs>(DEFAULTS);
 
@@ -91,6 +93,7 @@ function validKeys(p: Record<string, unknown>): Keys {
   for (const { name } of SHORTCUTS) {
     const want = saved[name] ?? (name === "start" || name === "shot" ? p[name] : undefined);
     if (typeof want !== "string" || canonical(want) === canonical(keys[name] || "+")) continue;
+    if (mac && OLD_MAC_DEFAULTS[name] && canonical(want) === canonical(OLD_MAC_DEFAULTS[name]!)) continue;
     if (want === "") keys[name] = "";
     else if (!conflictIn(keys, want, name)) keys[name] = canonical(want);
   }

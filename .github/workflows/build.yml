@@ -114,7 +114,7 @@ jobs:
           ls dist
           notes="Built from ${GITHUB_SHA::7}. Tests — Windows: $WIN, macOS: $MAC.
           Windows: unzip Mark-windows-x64.zip and run Mark.exe (SmartScreen may ask: More info → Run anyway).
-          macOS: unsigned; right-click Mark.app → Open the first time, or build locally with mark-nsh/package.sh."
+          macOS: unsigned and not notarized; the first launch is blocked: System Settings → Privacy & Security → Open Anyway, then allow Accessibility and Screen Recording. Or build locally with mark-nsh/package.sh."
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             gh release create "$GITHUB_REF_NAME" dist/* --repo "$REPO" --title "Mark $GITHUB_REF_NAME" --notes "$notes"
           else

@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 依赖 nsh/test、Preview.tsx（替身系统层：屏幕正中是「立即购买」120×32，屏幕倍数 2；截屏、写图、复制、另存为记入 Storage "mock.journal"；
  *           导出换成只有 PNG 头的替身 fakePng，宽高是选区的像素；preview.saveAs 是「用户」在另存为窗口里选的路径）。
- * [OUTPUT]: 验证截图：⌥⌘A 与把手按钮都能开，悬停吸附控件并露像素尺寸，单击选它、拖动框一块；方向键挪选区（⇧ 十倍）；
+ * [OUTPUT]: 验证截图：⌥W 与把手按钮都能开，悬停吸附控件并露像素尺寸，单击选它、拖动框一块；方向键挪选区（⇧ 十倍）；
  *           矩形、箭头、编号、文字各画一笔，⌘Z 撤销、⇧⌘Z 重做；复制（回车）、存进当前组（⌘S）、另存为（取消留在截图里，选好才写）、钉在屏上；
  *           钉图先拿着键盘（⌘C 复制、Esc 关），右键菜单是 Mark 自己画的（复制、关掉）；Esc 先放弃打的字，再放弃截图；没授权时不截、指去系统设置；
  *           工具条三区、条上只有颜色小点；二级菜单点 ⌄ 开收、换菜单、Esc 先收菜单、点画面收起照常画；各工具记各自的样式（下次截图还在）与最近颜色，导出带上（Storage "mock.render"）；
@@ -43,9 +43,9 @@ const sel = (app: App) => {
   return { x: l.x, y: l.y, w: l.width, h: l.height };
 };
 const ink = (app: App) => app.accessibility("snip-ink")?.name ?? "";
-// ⌥⌘A 开截图，等截下的画面到
+// ⌥W 开截图，等截下的画面到
 async function snip(app: App) {
-  await app.keyboard.press("mod+alt+a");
+  await app.keyboard.press("alt+w");
   await app.waitFor(SURFACE);
   await app.waitUntil(() => ops(app, "snapScreen").length === 1);
   await app.waitFor("snip-frozen");
@@ -53,7 +53,7 @@ async function snip(app: App) {
 // 第二次截图（截屏记录已有一次）
 async function snip2(app: App) {
   await app.wait(300); // 快捷键 220ms 内的重复只算一次
-  await app.keyboard.press("mod+alt+a");
+  await app.keyboard.press("alt+w");
   await app.waitFor(SURFACE);
   await app.waitUntil(() => ops(app, "snapScreen").length === 2);
 }
@@ -63,7 +63,7 @@ async function frame(app: App, r: { x: number; y: number; w: number; h: number }
   await app.waitFor("snip-bar");
 }
 
-test("⌥⌘A 开截图：悬停吸附控件露像素尺寸，单击选它、压暗让出选区；工具条出现；Esc 放弃", async () => {
+test("⌥W 开截图：悬停吸附控件露像素尺寸，单击选它、压暗让出选区；工具条出现；Esc 放弃", async () => {
   const app = await mark();
   await snip(app);
   expect(app.shows("snip-hint")).toBe(true);
@@ -248,7 +248,7 @@ test("钉在屏上：1:1 钉在选区处，先拿着键盘（⌘C 复制、Esc �
 
 test("没有屏幕录制授权：不截屏，说一句并打开系统设置", async () => {
   const app = await mark({ "preview.permissions": JSON.stringify({ screen: false }) });
-  await app.keyboard.press("mod+alt+a");
+  await app.keyboard.press("alt+w");
   await app.waitFor("text:截图要先开「屏幕录制」授权");
   expect(app.shows(SURFACE)).toBe(false);
   expect(ops(app, "snapScreen")).toEqual([]);
@@ -465,9 +465,9 @@ test("橡皮擦：点中哪一笔擦哪一笔，点空白不擦；拖过去擦�
   expect(ink(app)).toBe("number:1");
 });
 
-test("截图并钉住（⌥⇧⌘A）：选好一块就钉在屏上，不出工具条", async () => {
+test("截图并钉住（⌥⇧W）：选好一块就钉在屏上，不出工具条", async () => {
   const app = await mark();
-  await app.keyboard.press("alt+shift+mod+a");
+  await app.keyboard.press("alt+shift+w");
   await app.waitFor(SURFACE);
   await app.waitUntil(() => ops(app, "snapScreen").length === 1);
   await sweep(app, { x: 300, y: 200 }, { x: 540, y: 320 });

@@ -2,7 +2,7 @@
  * [INPUT]: 依赖 nsh/test、prefs 的快捷键写法与冲突规则、录制与读写设置，NSH Storage、platform。
  * [OUTPUT]: 验证设置的规则：按键事件按物理键位写成快捷键（只按修饰键时不算），规范写法让 ⌘ 与 mod 是同一个；
  *           单按一个键、只带 ⇧、与 Mark 自己的键或系统常用键（截屏、聚焦搜索、拷贝……）相同都不收并写原因；录制收下合法的、Esc 作废；
- *           读设置时认不得或冲突的项回到默认（旧版存在最外层的两个键照读）；截图快捷键默认 ⌥⌘A，与开始标注互不相同；
+ *           读设置时认不得或冲突的项回到默认（旧版存在最外层的两个键照读）；截图快捷键默认 ⌥W（Windows Ctrl+Alt+A），与开始标注互不相同，macOS 上存着旧默认 ⌥⌘A 的换成 ⌥W；
  *           八个全局的默认互不相同、四个先不设，截图里七个工具键按首字母；冲突分范围（截图里可单按，不撞固定键、别的工具与全局的）；清除即未设置，恢复默认被占时不换并写原因；听写语言选中的排前面。
  * [POS]: 设置的单测。设置窗口的端到端在 settings.test.tsx。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -108,12 +108,12 @@ test("读设置：认不得或冲突的项回到默认，其余照旧", async ()
   await Storage.removeItem("mark.settings");
 });
 
-test("截图快捷键：默认 ⌥⌘A；与开始标注互不相同，各自读写", async () => {
+test("截图快捷键：默认 ⌥W；与开始标注互不相同，各自读写", async () => {
   await Storage.removeItem("mark.settings");
   await loadPrefs();
-  expect(prefs().keys.shot).toBe("mod+alt+a");
+  expect(prefs().keys.shot).toBe(mac ? "alt+w" : "mod+alt+a");
   expect(conflictOf("mod+alt+m", "shot")).toBe("已是 Mark 的「开始标注」");
-  expect(conflictOf("mod+alt+a", "start")).toBe("已是 Mark 的「截图」");
+  expect(conflictOf(DEFAULT_KEYS.shot, "start")).toBe("已是 Mark 的「截图」");
   if (mac) expect(conflictOf("mod+shift+5", "shot")).toBe("与系统的「截屏」冲突");
   recordInto("shot");
   takeStroke("mod+alt+s");
@@ -152,7 +152,7 @@ test("冲突分范围：全局的要带修饰键；截图里的可以单按，�
   await loadPrefs();
   // 全局：单按不行，撞了别的全局的或截图里的工具键也不行
   expect(conflictOf("k", "handOff")).toContain("单按一个键");
-  expect(conflictOf("mod+alt+a", "handOff")).toBe("已是 Mark 的「截图」");
+  expect(conflictOf(DEFAULT_KEYS.shot, "handOff")).toBe("已是 Mark 的「截图」");
   expect(conflictOf("alt+shift+mod+m", "library")).toBe("已是 Mark 的「文字标注」");
   expect(conflictOf("mod+alt+k", "handOff")).toBe(null);
   // 截图里：单按可以；撞别的工具、固定的键、全局的都不行
@@ -161,7 +161,7 @@ test("冲突分范围：全局的要带修饰键；截图里的可以单按，�
   expect(conflictOf("enter", "shape")).toBe("截图里已是「复制」");
   expect(conflictOf("mod+z", "pen")).toBe("截图里已是「撤销」");
   expect(conflictOf("left", "pen")).toBe("截图里已是「挪选区」");
-  expect(conflictOf("mod+alt+a", "pen")).toBe("已是 Mark 全局的「截图」");
+  expect(conflictOf(DEFAULT_KEYS.shot, "pen")).toBe("已是 Mark 全局的「截图」");
   // 全局的不能挡住截图里的工具键
   savePrefs({ keys: { ...prefs().keys, pen: "alt+mod+k" } });
   expect(conflictOf("mod+alt+k", "handOff")).toBe("截图里已是「画笔」");
@@ -177,9 +177,9 @@ test("清除与恢复默认：清除即未设置并存下；默认的键被别�
   expect(JSON.parse((await Storage.getItem("mark.settings"))!).keys.shot).toBe("");
   await loadPrefs();
   expect(prefs().keys.shot).toBe("");
-  // 截图的默认 ⌥⌘A 让开始标注占了：恢复默认不换，写一句
+  // 截图的默认 ⌥W 让开始标注占了：恢复默认不换，写一句
   recordInto("start");
-  takeStroke("mod+alt+a");
+  takeStroke(DEFAULT_KEYS.shot);
   expect(prefs().keys.start).toBe("alt+mod+a");
   resetKey("shot");
   expect(prefs().keys.shot).toBe("");
@@ -198,4 +198,17 @@ test("清除与恢复默认：清除即未设置并存下；默认的键被别�
   expect(prefs().keys.eraser).toBe("");
   await Storage.removeItem("mark.settings");
   await loadPrefs();
+});
+
+test("macOS 上存着旧的截图默认 ⌥⌘A / ⌥⇧⌘A：当作没改过，换成 ⌥W / ⌥⇧W；改成别的照旧", async () => {
+  if (!mac) return;
+  await Storage.setItem("mark.settings", JSON.stringify({ keys: { shot: "mod+alt+a", shotPin: "alt+shift+mod+a", start: "mod+alt+j" } }));
+  await loadPrefs();
+  expect(prefs().keys.shot).toBe("alt+w");
+  expect(prefs().keys.shotPin).toBe("alt+shift+w");
+  expect(prefs().keys.start).toBe("alt+mod+j");
+  await Storage.setItem("mark.settings", JSON.stringify({ keys: { shot: "mod+alt+s" } }));
+  await loadPrefs();
+  expect(prefs().keys.shot).toBe("alt+mod+s");
+  await Storage.removeItem("mark.settings");
 });

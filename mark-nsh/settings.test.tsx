@@ -150,7 +150,7 @@ test("快捷键分组：标注、截图、交出与项目三组全局的，截�
   const app = await settings();
   for (const id of ["settings-keys-mark", "settings-keys-shot", "settings-keys-project", "settings-keys-snip"]) expect(app.shows(id)).toBe(true);
   expect(app.accessibility("key-textMark")?.value).toBe("⌥⇧⌘M");
-  expect(app.accessibility("key-shotPin")?.value).toBe("⌥⇧⌘A");
+  expect(app.accessibility("key-shotPin")?.value).toBe("⌥⇧W");
   for (const name of ["pinClip", "handOff", "newGroup", "library"]) {
     expect(app.accessibility("key-" + name)?.value).toBe("未设置");
     expect(app.shows("clear-" + name)).toBe(false);
@@ -167,9 +167,9 @@ test("全局键：撞了别的写原因；存下的新键按了就做（新建�
   // 录新建组时按了截图的键：写原因接着录
   await app.press("key-newGroup");
   await app.waitFor("text:按下新的组合键…");
-  await app.keyboard.press("mod+alt+a");
+  await app.keyboard.press("alt+w");
   await app.waitFor("key-newGroup-error");
-  expect(app.texts()).toContain("⌥⌘A 已是 Mark 的「截图」");
+  expect(app.texts()).toContain("⌥W 已是 Mark 的「截图」");
   await app.keyboard.press("escape");
   await app.waitUntil(() => !app.texts().includes("按下新的组合键…"));
   const made = ops(app, "createProject").length;
@@ -198,7 +198,7 @@ test("全局键：撞了别的写原因；存下的新键按了就做（新建�
 test("截图里的工具键：撞了别的工具写原因；改成 X 以后截图里按 X 拿形状，R 不再管用，工具条提示写 X", async () => {
   const app = await settings({ "mark.settings": JSON.stringify({ keys: { shape: "x" } }) });
   expect(app.accessibility("key-shape")?.value).toBe("X");
-  await app.keyboard.press("mod+alt+a");
+  await app.keyboard.press("alt+w");
   await app.waitFor("snip-surface");
   await app.touch([
     {

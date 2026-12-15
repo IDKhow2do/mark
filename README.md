@@ -7,16 +7,19 @@ Point at any app's UI, say what should change, and hand the batch to a coding ag
 - Hover highlights the real control (accessibility tree), click to pick it, drag to box an area, ⌥/Alt-click for a point, toggle 文字 to select text.
 - Each note opens right where you picked; Enter saves. The screen is frozen at the moment you pick.
 - A batch is a plain folder (`~/Mark/<group>/`): `mark.md` for people and agents, `items/NNN.json`, and `shots/` with a numbered overview per window and small crops.
-- 交出去 copies a short prompt for your agent; Mark can also annotate its own UI with component + `file:line`.
+- 交出去 copies a one-line pointer to the folder for your agent; Mark can also annotate its own UI with component + `file:line`.
+- Screenshots like PixPin: ⌥W (Windows Ctrl+Alt+A), draw shapes, arrows, text, numbers, mosaic in any color, then copy, save, pin on screen, or turn it straight into an annotation.
 
 Platforms: macOS 14+ (daily use) and Windows 11 (in testing).
 
 ## Download
 
-[Releases](../../releases): **nightly** is rebuilt on every push to `main`; tagged versions are stable.
+[Releases](../../releases): tagged versions (`v0.4.0` …) are stable; **nightly** is rebuilt on every push to `main`.
 
-- **Windows:** download `Mark-windows-x64.zip`, unzip, run `Mark.exe` (SmartScreen: More info → Run anyway).
-- **macOS:** `Mark-macos-unsigned.zip` is unsigned (right-click → Open the first time). Build locally (below) for a signed app that keeps its permissions across updates.
+- **Windows 11:** download `Mark-windows-x64.zip`, unzip, run `Mark.exe`. SmartScreen may warn the first time: More info → Run anyway. No extra permission needed.
+- **macOS 14+:** download `Mark-macos-unsigned.zip`, unzip, move `Mark.app` to Applications. It is not notarized, so the first launch is blocked: open System Settings → Privacy & Security and click **Open Anyway** (or run `xattr -dr com.apple.quarantine /Applications/Mark.app`). Then grant Accessibility and Screen Recording when Mark asks. Each new download of an unsigned build may ask for those two permissions again; build locally (below) for a signed app that keeps them.
+
+下载：Windows 解压后运行 `Mark.exe`；macOS 第一次打开会被拦，到「系统设置 → 隐私与安全性」点「仍要打开」，再按提示开「辅助功能」和「屏幕录制」。快捷键：⌥⌘M（Windows Ctrl+Alt+M）开始标注，⌥W（Windows Ctrl+Alt+A）截图，⌘,（Windows Ctrl+,）设置。
 
 ## Build from source
 
