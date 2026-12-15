@@ -89,8 +89,8 @@ const sync: MarkOS = {
     return folders.deleteItem(path, n);
   },
   reveal: (path) => log("reveal", { path }),
-  pushKey: () => {
-    const k = os.pushKey();
+  pushKey: (key) => {
+    const k = os.pushKey(key);
     if (k.held !== lastKey.held || k.alone !== lastKey.alone) log("pushKey", k);
     lastKey = k;
     return k;

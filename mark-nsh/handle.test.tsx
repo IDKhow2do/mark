@@ -1,7 +1,8 @@
 /**
  * [INPUT]: 依赖 nsh/test、Preview.tsx（替身系统层，无头 1920×1080 一块屏，预置两个项目）。
  * [OUTPUT]: 验证把手悬停即展开、离开稍等才收起（回来就不收）、朝有空的一侧展开且抓手那端不动、
- *           件数角标随展开挪到「交出去」、自绘提示要停一会儿才出且带快捷键、把手上没有系统菜单。
+ *           件数角标随展开挪到「交出去」、件数 1 / 9 / 13 / 99 / 120 时角标一行（120 写 99+）、只往外长不压图标，
+ *           自绘提示要停一会儿才出且带快捷键、把手上没有系统菜单。
  * [POS]: 把手第二版的端到端回归。拖动与贴边在 drag.test.tsx，各按钮的动作在 pick / library 测试。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
@@ -112,4 +113,40 @@ test("提示要停一会儿才出，写着快捷键；按下即收。把手上�
   await app.press("history");
   expect(app.shows("tip")).toBe(false);
   expect(app.menu()).toBeNull();
+});
+
+// 件数角标：几位数都一行（120 写 99+）、高不变、左边缘钉在图标右边缘往外长，收起时压在标注上、展开时压在交出去上
+test("件数角标：1、9、13、99、120 都一行，只往外长，不压图标", async () => {
+  const ICON = 17; // design.tsx 的 Z.icon
+  const BADGE = 16; // Z.badge
+  for (const [n, shown] of [
+    [1, "1"],
+    [9, "9"],
+    [13, "13"],
+    [99, "99"],
+    [120, "99+"],
+  ] as const) {
+    const app = await open("./Preview.tsx", { platform: "macos", storage: { "preview.seed": "none", "preview.items": String(n) } });
+    await app.waitFor("count");
+    await app.wait(300);
+    const check = (button: string) => {
+      const badge = global(app, "count"),
+        text = app.layout("count-n")!,
+        icon = global(app, button);
+      expect(app.texts()).toContain(shown);
+      expect(badge.h).toBe(BADGE); // 一行：高不变
+      expect(text.height).toBeLessThanOrEqual(BADGE); // 字没有折成两行
+      expect(text.width).toBeLessThanOrEqual(badge.w);
+      expect(badge.w).toBeGreaterThanOrEqual(badge.h); // 至少是圆，多位数横向变长
+      expect(badge.x).toBeGreaterThanOrEqual(icon.x + icon.w / 2 + ICON / 2 - 2); // 不压图标（SLOT 推的中心与排布出的按钮差 2pt 内）
+    };
+    check("pick");
+    const wide = global(app, "count").w;
+    if (n >= 13) expect(wide).toBeGreaterThan(BADGE);
+    await app.hover("handle");
+    await app.waitFor("undo");
+    await app.waitUntil(() => app.layout("handle")!.width === OPEN.w);
+    await app.wait(300);
+    check("handoff");
+  }
 });

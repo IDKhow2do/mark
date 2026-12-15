@@ -1,12 +1,12 @@
 /**
  * [INPUT]: 依赖 projects 的项目与批注读写、root 的换批注文件夹、after 的拍改后图、pick 的 start、prompt 的 describe、dock 的把手位置与屏幕、
- *           geometry 的 beside、ui 的面板状态、system 的权限查询、self 的部件登记、design 的组件，NSH Window / Scroll / Input。
- * [OUTPUT]: 提供 LibraryWindow（项目面板窗口）、escapeLibrary（Esc 先退编辑，再关面板）与 pasteIntoFolder
- *           （文件夹页里直接粘贴：一张图自成一条）。
+ *           geometry 的 beside、ui 的面板状态、prefs 的快捷键与 openSettings、system 的权限查询、self 的部件登记、design 的组件，NSH Window / Scroll / Input。
+ * [OUTPUT]: 提供 LibraryWindow（项目面板窗口）、escapeLibrary（Esc 先退编辑，再关面板）、pasteIntoFolder
+ *           （文件夹页里直接粘贴：一张图自成一条）与 RootAskBox（换批注文件夹途中的询问，设置窗口也用）。
  * [POS]: 项目即文件夹的界面：列表页新建、进入、换批注文件夹（点路径或「更改…」，云盘里先提醒，原来有组时问搬不搬；见 root.ts），悬停的行与当前组的行露出复制提示词、在访达中显示（复制以前的组不动当前组）；文件夹页改名、打开文件夹、复制提示词、拍改后图、改 / 删 / 继续添加批注，
  *        拍过改后图的条目改前改后并排（没拍成的写原因），
  *        每条右边可复制原话、在访达里选中这一条的文件，
- *        编辑批注时粘贴图片挂到这条（缩略图可去掉）。从审阅下拉点进来时滚到那一条并用淡朱红标出。
+ *        编辑批注时粘贴图片挂到这条（缩略图可去掉）。底部一行写快捷键，齿轮打开设置窗口。从审阅下拉点进来时滚到那一条并用淡朱红标出。
  *        拾取中面板不接指针、失焦不收，供批注 Mark 自己。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
@@ -41,7 +41,8 @@ import { describe } from "./prompt";
 import { cancelRoot, changeRoot, choosingFolder, rootAsk, rootPath, switchRoot, tilde, useAnyway, type RootAsk } from "./root";
 import { Origin, part } from "./self";
 import { os } from "./system";
-import { closeLibrary, library, notify, openLibrary, SHORTCUT, UNDO } from "./ui";
+import { openSettings, prefs } from "./prefs";
+import { closeLibrary, library, notify, openLibrary, PREFS, UNDO } from "./ui";
 
 export const PANEL = { w: 360, h: 480 };
 // 正在改的东西：项目名，或某条批注的文字；Esc 先退出这里
@@ -198,7 +199,7 @@ function RootLine() {
 }
 
 // 换批注文件夹途中问的一句：选的在云盘里先提醒（仍然使用 / 重新选）；原来有组时问一次搬不搬
-function RootAskBox() {
+export function RootAskBox() {
   const ref = part("RootAsk", "换批注文件夹时的提醒与询问");
   const ask = () => rootAsk();
   const cloud = () => (ask()?.kind === "cloud" ? (ask() as Extract<RootAsk, { kind: "cloud" }>) : null);
@@ -235,15 +236,18 @@ function RootAskBox() {
   );
 }
 
-// 设置：快捷键与撤销，一行小字（面板宽 360，写短才不被截断）
+// 底部一行：快捷键（跟着设置走）与齿轮，点齿轮打开设置窗口（面板宽 360，写短才不被截断）
 function Settings() {
   const ref = part("Settings", "设置与快捷键");
   return (
     <View ref={ref} testID="settings" style={{ gap: SP.s4, paddingTop: SP.s4 }}>
       <Separator />
-      <Label size={T.caption} color={C.meta}>
-        {`开始标注 ${keymap.label(SHORTCUT)} · 撤销 ${keymap.label(UNDO)}`}
-      </Label>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: SP.s4 }}>
+        <Label size={T.caption} color={C.meta} flex>
+          {`开始标注 ${keymap.label(prefs().start)} · 撤销 ${keymap.label(UNDO)}`}
+        </Label>
+        <ToolButton id="openSettings" name="gear" label={`设置 ${keymap.label(PREFS)}`} tip action={openSettings} size={Z.iconSm + SP.s8} color={C.meta} />
+      </View>
     </View>
   );
 }

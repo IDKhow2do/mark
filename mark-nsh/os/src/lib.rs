@@ -23,7 +23,9 @@ use win as platform;
 
 use std::path::Path;
 
-use types::{Element, Heard, Keep, Kept, Overview, PermissionKind, Permissions, Point, PushKey, Rect, Reshoot, Shot, Target, TextRead};
+use types::{
+    Element, Heard, Keep, Kept, Overview, PermissionKind, Permissions, Point, PushKey, Rect, Reshoot, Shot, TalkKey, Target, TextRead,
+};
 
 // ============================================================================
 //  错误：一句给人看的话。经 NSH 变成 JS 异常的 message
@@ -60,7 +62,7 @@ impl std::error::Error for Error {}
 //  Rust 门面：与 os.ts 的 MarkOS 同名同义
 // ============================================================================
 
-/// 两项授权的现状。只查，不弹框。
+/// 四项授权的现状。只查，不弹框。
 pub fn permissions() -> Permissions {
     platform::permissions()
 }
@@ -183,9 +185,9 @@ pub fn take_keyboard(frame: Rect) -> bool {
     platform::take_keyboard(frame)
 }
 
-/// 按住说话键（macOS 为 ⌃，Windows 为 Ctrl）是不是单独按着。只读系统的键盘状态，不要授权。
-pub fn push_key() -> PushKey {
-    platform::push_key()
+/// 按住说话键（默认 macOS 为 ⌃、Windows 为 Ctrl；macOS 可选 fn）是不是单独按着。只读系统的键盘状态，不要授权。
+pub fn push_key(key: TalkKey) -> PushKey {
+    platform::push_key(key)
 }
 
 /// 开始听（本机识别，langs 按偏好排，本机识别不了就试下一个）。要语音识别与麦克风授权，没定时弹系统框。返回用的语言。
@@ -311,7 +313,7 @@ mod platform {
     pub fn elements_in(_: Rect) -> Vec<Element> {
         Vec::new()
     }
-    pub fn push_key() -> PushKey {
+    pub fn push_key(_: TalkKey) -> PushKey {
         PushKey::default()
     }
     pub fn listen(_: &[String]) -> Result<String> {
@@ -357,7 +359,7 @@ mod nsh {
 
     #[module]
     impl MarkOS {
-        /// 两项授权的现状。只查，不弹框。
+        /// 四项授权的现状。只查，不弹框。
         pub fn permissions() -> Permissions {
             super::permissions()
         }
@@ -537,9 +539,9 @@ mod nsh {
             run_on_main_thread(move || super::take_keyboard(frame)).await.map_err(|e| Error::new(e.to_string()))
         }
 
-        /// 按住说话键的现状（便宜，界面每几十毫秒问一次）。
-        pub fn push_key() -> PushKey {
-            super::push_key()
+        /// 按住说话键的现状（便宜，界面每几十毫秒问一次）。key 缺省为 ⌃（Windows Ctrl）。
+        pub fn push_key(key: Option<TalkKey>) -> PushKey {
+            super::push_key(key.unwrap_or_default())
         }
 
         /// 开始听（后台线程：可能要等用户在系统弹框里点授权）。返回用的语言。

@@ -2,16 +2,16 @@
  * [INPUT]: 依赖 NSH signal、design 的提示停留时长。
  * [OUTPUT]: 提供 toast / notify（一句短提示）、library（项目面板开关、正在看的文件夹与要指给人看的那条）和 openLibrary / closeLibrary，
  *           review / reviewEdit（审阅下拉开关、正在改的那条）与 openReview / closeReview，
- *           以及两个快捷键 SHORTCUT（开始标注）与 UNDO（撤销）。
+ *           以及两个固定的应用内快捷键 UNDO（撤销）与 PREFS（设置）。开始标注的快捷键可改，在 prefs.ts。
  * [POS]: 几个窗口共用的界面状态。不碰系统层，不做业务判断。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 import { signal } from "nsh";
 import { M } from "./design";
 
-// 快捷键：把手的提示、面板的设置行与装配点共用一份
-export const SHORTCUT = "mod+alt+m"; // ⌥⌘M / Ctrl+Alt+M
+// 固定的应用内快捷键：把手的提示、面板的设置行、设置窗口与装配点共用一份
 export const UNDO = "mod+z"; // ⌘Z / Ctrl+Z
+export const PREFS = "mod+,"; // ⌘, / Ctrl+,
 
 export const toast = signal("");
 let timer: number | undefined;

@@ -23,6 +23,7 @@
 - trash-2.svg 删除批注。
 - chevron-left.svg 返回项目列表。
 - chevron-right.svg 进入项目。
+- settings.svg 齿轮：打开设置（项目面板底部、审阅下拉顶行）。
 - LICENSE 随包分发的 Lucide 图标许可。
 
 SVG 由 design.tsx 的 Icon 统一着色。

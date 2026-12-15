@@ -306,15 +306,27 @@ pub struct TextRead {
     pub lines: Vec<Line>,
 }
 
-/// 两项系统授权。Windows 上两项都无需授权，恒为 true。
+/// 四项系统授权：辅助功能、屏幕录制，按住说话另要麦克风与语音识别。Windows 上都无需授权，恒为 true。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "nsh", derive(JsObject))]
 pub struct Permissions {
     pub accessibility: bool,
     pub screen: bool,
+    pub microphone: bool,
+    pub speech: bool,
 }
 
-/// 按住说话键（macOS 为 ⌃、Windows 为 Ctrl）的现状：按着没有、是不是单独按着（按下后没再按别的键）。
+/// 按住说话用哪个键：⌃（Windows Ctrl，默认）或 fn（只有 macOS 读得到）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(PropEnum))]
+#[serde(rename_all = "camelCase")]
+pub enum TalkKey {
+    #[default]
+    Control,
+    Fn,
+}
+
+/// 按住说话键（默认 macOS 为 ⌃、Windows 为 Ctrl；macOS 可换成 fn）的现状：按着没有、是不是单独按着（按下后没再按别的键）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "nsh", derive(JsObject))]
 pub struct PushKey {
@@ -342,6 +354,8 @@ pub struct Heard {
 pub enum PermissionKind {
     Accessibility,
     Screen,
+    Microphone,
+    Speech,
 }
 
 /// 一个项目文件夹的摘要。updatedAt 为 ISO 时间（UTC）。

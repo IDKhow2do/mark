@@ -4,12 +4,12 @@
  * [OUTPUT]: 提供变量：C（颜色）、F（字族）、T（字号）、R（圆角）、S（阴影）、SP（间距）、Z（控件尺寸）、M（时长与比例，含拾取高亮的 dwell 与 slop、按住说话的 talkHold）、
  *           SPRING（四种弹簧，hover 给拾取高亮）、STATE（交互状态：静止、悬停、按下、开、强开、焦点、禁用）、alpha、VEIL；
  *           材质：paper（纸面）、glass（玻璃珠，只给把手）、material；动效：ease、springy、layoutSpring、enter；
- *           组件：Icon、ToolButton、Toggle、Group、Separator、Tip、Notice（提醒条）、Badge、CountBadge、Button、Label。
+ *           组件：Icon、ToolButton、Toggle、Switch（滑块开关）、Segment（几选一的分段）、Keycap（键帽：快捷键的显示与录制框）、Group、Separator、Tip、Notice（提醒条）、Badge（一行等宽数字，超过 99 写 99+，字多了横向变长；badgeText / badgeWidth）、CountBadge、Button、Label。
  * [POS]: Mark 唯一的视觉入口。数值全部取自设计变量；朱红 action-mark 只给批注标记。
  *        其他文件只用这里的变量与组件，不写颜色、时长、阴影（probes/mark-tokens.mjs 守着）。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
-import { createMotion, effect, Image, platform, reduceMotion, Text, View, type JSX, type ViewRef } from "nsh";
+import { createMotion, effect, Image, platform, reduceMotion, Text, View, type JSX, type KeyEvent, type ViewRef } from "nsh";
 import tokens from "../design/tokens.json";
 import check from "./icons/check.svg";
 import chevronDown from "./icons/chevron-down.svg";
@@ -28,13 +28,14 @@ import rename from "./icons/pencil.svg";
 import plus from "./icons/plus.svg";
 import area from "./icons/scan.svg";
 import send from "./icons/send.svg";
+import gear from "./icons/settings.svg";
 import element from "./icons/square-dashed-mouse-pointer.svg";
 import trash from "./icons/trash-2.svg";
 import text from "./icons/type.svg";
 import undo from "./icons/undo-2.svg";
 
 const glyphs = {
-  check, chevronDown, back, next, copy, folder, folderOpen, folderPlus, history, image, mic, point, pen, rename, plus, area, send, element, trash, text, undo,
+  check, chevronDown, back, next, copy, folder, folderOpen, folderPlus, history, image, mic, point, pen, rename, plus, area, send, element, trash, text, undo, gear,
 };
 export type Glyph = keyof typeof glyphs;
 
@@ -297,6 +298,128 @@ export function ToolButton(p: ToolButtonProps) {
 // 开关：开 / 关两态的工具按钮，读屏器读作开关
 export const Toggle = (p: Omit<ToolButtonProps, "role" | "strong">) => <ToolButton {...p} role="switch" />;
 
+// 滑块开关：设置里的开 / 关。开时朱红底，滑块按弹簧滑过去
+const SWITCH = { w: 34, h: 20, knob: 16 };
+export function Switch(p: { id: string; label: string; on: boolean; action: () => void; disabled?: boolean }) {
+  const inset = (SWITCH.h - SWITCH.knob) / 2;
+  return (
+    <View
+      testID={p.id}
+      role="switch"
+      accessibilityLabel={p.label}
+      accessibilityState={{ checked: p.on, disabled: !!p.disabled }}
+      disabled={p.disabled}
+      onPress={p.action}
+      style={{
+        ...springy("snappy"),
+        width: SWITCH.w,
+        height: SWITCH.h,
+        borderRadius: R.pill,
+        backgroundColor: p.disabled ? C.band : p.on ? C.mark : C.pressed,
+        cursor: p.disabled ? "default" : "pointer",
+      }}
+      hoverStyle={{ backgroundColor: p.disabled ? C.band : p.on ? C.markHover : C.lineStrong }}
+      focusVisibleStyle={{ outlineWidth: STATE.focus.width, outlineColor: STATE.focus.ring, outlineOffset: STATE.focus.offset }}
+    >
+      <View
+        style={{
+          ...springy("snappy"),
+          position: "absolute",
+          top: inset,
+          left: inset,
+          width: SWITCH.knob,
+          height: SWITCH.knob,
+          borderRadius: R.pill,
+          backgroundColor: C.paper,
+          boxShadow: S.layered,
+          transform: `translateX(${p.on ? SWITCH.w - SWITCH.knob - 2 * inset : 0}px)`,
+        }}
+      />
+    </View>
+  );
+}
+
+// 分段：几个选项选一个，选中的是纸面浮起的一块，其余是凹槽里的字
+export function Segment<V extends string>(p: { id: string; options: { value: V; label: string }[]; value: V; onChange: (v: V) => void }) {
+  return (
+    <View testID={p.id} role="radiogroup" style={{ flexDirection: "row", padding: SP.s2, gap: SP.s2, borderRadius: R.button, backgroundColor: C.band }}>
+      {p.options.map((o) => {
+        const on = () => o.value === p.value;
+        return (
+          <View
+            testID={`${p.id}-${o.value}`}
+            role="radio"
+            accessibilityLabel={o.label}
+            accessibilityState={{ checked: on() }}
+            onPress={() => p.onChange(o.value)}
+            style={{
+              ...springy("snappy"),
+              height: Z.controlSm,
+              paddingHorizontal: SP.s12,
+              justifyContent: "center",
+              borderRadius: R.button - 2,
+              backgroundColor: on() ? C.paper : C.transparent,
+              boxShadow: on() ? S.layered : "none",
+              cursor: "pointer",
+            }}
+            hoverStyle={{ backgroundColor: on() ? C.paper : C.hover }}
+            focusVisibleStyle={{ outlineWidth: STATE.focus.width, outlineColor: STATE.focus.ring, outlineOffset: STATE.focus.offset }}
+          >
+            <Label size={T.caption} color={on() ? C.strong : C.sub} weight={on() ? T.medium : "400"}>
+              {o.label}
+            </Label>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+// 键帽：快捷键的显示，也是录制框。录制中描朱红边、底色变淡朱红；error 时描危险色
+export function Keycap(p: {
+  id: string;
+  label: string;
+  keys: string;
+  recording?: boolean;
+  error?: boolean;
+  action: () => void;
+  onKeyDown?: (e: KeyEvent) => void;
+  nodeRef?: (node: ViewRef) => void;
+}) {
+  return (
+    <View
+      ref={p.nodeRef}
+      testID={p.id}
+      role="button"
+      accessibilityLabel={p.label}
+      accessibilityValue={{ text: p.keys }}
+      focusable
+      captureKeys={p.recording ? "all" : "none"}
+      onKeyDown={p.onKeyDown}
+      onPress={p.action}
+      style={{
+        ...springy("snappy"),
+        minWidth: 96,
+        height: Z.control - 2,
+        paddingHorizontal: SP.s12,
+        alignItems: "center",
+        justifyContent: "center",
+        borderRadius: R.button,
+        borderWidth: 1,
+        borderColor: p.error ? C.danger : p.recording ? C.mark : C.line,
+        backgroundColor: p.recording ? C.onFill : C.raised,
+        cursor: "pointer",
+      }}
+      hoverStyle={{ borderColor: p.error ? C.danger : p.recording ? C.mark : C.lineStrong }}
+      focusVisibleStyle={{ outlineWidth: STATE.focus.width, outlineColor: STATE.focus.ring, outlineOffset: STATE.focus.offset }}
+    >
+      <Text style={{ fontFamily: F.ui, fontSize: T.sm, color: p.recording ? C.mark : C.strong, fontVariant: ["tabular-nums"], numberOfLines: 1 }}>
+        {p.recording ? "按下新的组合键…" : p.keys}
+      </Text>
+    </View>
+  );
+}
+
 // 分段组：一排紧挨着的工具按钮
 export function Group(p: { children: JSX.Element; reverse?: boolean }) {
   return <View style={{ flexDirection: p.reverse ? "row-reverse" : "row", alignItems: "center", gap: SP.s2 }}>{p.children}</View>;
@@ -439,19 +562,28 @@ export function Label(p: {
   );
 }
 
-// 批注编号：朱红圆、白字、白描边，压在任何底色上都看得清
+// 角标上写的字：数目超过 99 写 99+
+export const badgeText = (n: number | string) => (typeof n === "number" && n > 99 ? "99+" : String(n));
+// 等宽数字一个字约占字号的 0.62：角标按字数算宽度，不靠所在容器剩多少宽（容器窄时字会折成两行）
+const DIGIT = 0.62;
+const BADGE_RIM = 1.5; // 白描边
+// 角标的宽：字宽加两侧留白与描边，至少和高一样（一位数是正圆），字多了横向变长成药丸
+export const badgeWidth = (n: number | string, size: number = Z.badge) =>
+  Math.max(size, Math.ceil(badgeText(n).length * T.meta * DIGIT) + 2 * (SP.s4 + BADGE_RIM));
+
+// 批注编号：朱红药丸、白字、白描边，压在任何底色上都看得清。一行、等宽数字，字多了横向变长
 export function Badge(p: { n: number | string; size?: number; id?: string }) {
   const size = p.size ?? 20;
   return (
     <View
       testID={p.id}
       style={{
-        minWidth: size,
+        width: badgeWidth(p.n, size),
         height: size,
-        paddingHorizontal: 5,
+        flexShrink: 0,
         borderRadius: R.pill,
         backgroundColor: C.mark,
-        borderWidth: 1.5,
+        borderWidth: BADGE_RIM,
         borderColor: C.paper,
         alignItems: "center",
         justifyContent: "center",
@@ -459,8 +591,11 @@ export function Badge(p: { n: number | string; size?: number; id?: string }) {
         pointerEvents: "none",
       }}
     >
-      <Text style={{ fontFamily: F.ui, color: C.inverse, fontSize: T.meta, fontWeight: T.semibold }}>
-        {String(p.n)}
+      <Text
+        testID={p.id ? p.id + "-n" : undefined}
+        style={{ fontFamily: F.ui, color: C.inverse, fontSize: T.meta, fontWeight: T.semibold, fontVariant: ["tabular-nums"], numberOfLines: 1 }}
+      >
+        {badgeText(p.n)}
       </Text>
     </View>
   );

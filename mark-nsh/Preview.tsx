@@ -1,10 +1,12 @@
 /**
  * [INPUT]: 依赖 os.mock.ts 的内存替身与假屏幕、system 的 install、Mark 的 launch 与提示条、dock 的屏幕替换、
- *           Stage / Handle / Library / Review 的部件，NSH Storage、displays、Window。
+ *           Stage / Handle / Library / Review / Settings 的部件，prefs 的设置窗口开关与开机启动的接缝，NSH Storage、displays、Window。
  * [OUTPUT]: 预览与测试入口：总是跑在替身上，不碰真实系统。Storage 开关：
  *           preview.seed = "none" 从空白开始（否则预置两个示例项目）；preview.selection 假装前台选中了这段字；
  *           preview.trace 记录拖动的逐步耗时；preview.clipboardImage 假装剪贴板里有一张图；preview.noAccess 假装没开辅助功能；
- *           preview.windowGone 拍改后图时示例窗口已关；preview.say 输入框一出现就写好这句（截图时不能打字）；preview.talk 输入框一出现就摆出「正在听」（"error" 时摆出没授权）；preview.legacyRoot 项目还在旧的 ~/Documents/Mark（启动时搬家）；preview.folder 选文件夹时「用户」选的路径；preview.syncedDocuments 假装开着 iCloud「桌面与文稿」同步；preview.showcase = "1" 把把手、拾取层、面板、审阅下拉和提示铺在一扇 1280×800 的窗里，画在假桌面上，供截图。
+ *           preview.windowGone 拍改后图时示例窗口已关；preview.say 输入框一出现就写好这句（截图时不能打字）；preview.talk 输入框一出现就摆出「正在听」（"error" 时摆出没授权）；preview.legacyRoot 项目还在旧的 ~/Documents/Mark（启动时搬家）；preview.folder 选文件夹时「用户」选的路径；preview.syncedDocuments 假装开着 iCloud「桌面与文稿」同步；preview.items = N 另建一组 N 条（看件数角标）；
+ *           preview.permissions 为 JSON，假装这几项授权的现状（如 {"microphone":false}）；preview.settings 启动后打开设置窗口；
+ *           开机启动换成替身：现状存在 Storage "mock.login"，preview.loginFails 时改不了（像开发版那样被系统拒绝）；preview.showcase = "1" 把把手、拾取层、面板、审阅下拉和提示铺在一扇 1280×800 的窗里，画在假桌面上，供截图。
  * [POS]: nsh run Preview.tsx 直接看界面；*.test.tsx 都从这里打开 Mark。接上真实系统层以后它也不变。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
@@ -15,6 +17,8 @@ import type { Screen } from "./geometry";
 import { HandleBody } from "./Handle";
 import { LibraryPanel, libraryAt } from "./Library";
 import { ReviewPanel, reviewBox } from "./Review";
+import { openSettings, settings, useLoginItem } from "./prefs";
+import { SETTINGS, SettingsPage } from "./Settings";
 import { launch, ToastChip, toastAt } from "./Mark";
 import type { Element, Rect } from "./os";
 import { createMockOS, demoScreen } from "./os.mock";
@@ -134,13 +138,39 @@ function Showcase() {
             <ToastChip />
           </View>
         ) : null}
+        {settings() ? (
+          <View
+            style={{
+              position: "absolute",
+              left: (s.frame.w - SETTINGS.w) / 2,
+              top: s.visible.y + (s.visible.h - SETTINGS.h) / 2,
+              width: SETTINGS.w,
+              height: SETTINGS.h,
+              borderRadius: 12,
+              overflow: "hidden",
+              boxShadow: "0 22px 60px rgba(20,30,45,0.22)",
+            }}
+          >
+            <SettingsPage />
+          </View>
+        ) : null}
       </View>
     </Window>
   );
 }
 
+// preview.items = N：另建一组「很多条」放 N 条（比示例项目都新，启动后就是当前组），看件数角标
+function fill(mock: ReturnType<typeof createMockOS>, count: number) {
+  const group = mock.createProject("很多条");
+  const at = new Date().toISOString();
+  for (let i = 0; i < count; i++) {
+    const p = { x: mock.screen.x + 40 + i, y: mock.screen.y + 40 };
+    mock.saveItem(group.path, { kind: "point", say: `第 ${i + 1} 条`, target: mock.hitTest(p), area: { ...p, w: 1, h: 1 }, shots: [], at });
+  }
+}
+
 async function preview() {
-  const [seed, selection, showcase, trace, clip, noAccess, words, legacy, listening, gone, folder, synced] = await Promise.all(
+  const [seed, selection, showcase, trace, clip, noAccess, words, legacy, listening, gone, folder, synced, many, permits, openPrefs, loginFails] = await Promise.all(
     [
       "preview.seed",
       "preview.selection",
@@ -154,6 +184,10 @@ async function preview() {
       "preview.windowGone",
       "preview.folder",
       "preview.syncedDocuments",
+      "preview.items",
+      "preview.permissions",
+      "preview.settings",
+      "preview.loginFails",
     ].map((k) => Storage.getItem(k)),
   );
   // 截图时不能打字（按键会落到别的应用）：输入框一出现就替用户写好这句
@@ -183,13 +217,23 @@ async function preview() {
     seed: seed !== "none",
     selection: selection && line ? { text: selection, source: "selection", lines: [{ text: selection, frame: line }] } : null,
     clipboardImage: () => (clip ? { w: 1280, h: 800 } : null),
-    permissions: noAccess ? { accessibility: false, screen: true } : undefined,
+    permissions: { ...(noAccess ? { accessibility: false } : {}), ...(permits ? JSON.parse(permits) : {}) },
     legacyRoot: !!legacy,
     windowGone: !!gone,
     syncedDocuments: !!synced,
   });
   if (folder) mock.nextFolder(folder);
+  if (many) fill(mock, Number(many));
   install(mock);
+  // 开机启动不碰真系统：现状记在 Storage，改不了时像系统那样拒绝
+  useLoginItem({
+    get: async () => (await Storage.getItem("mock.login")) === "1",
+    set: async (on) => {
+      if (loginFails) throw Object.assign(Error("开发版不能开机启动"), { code: "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM" });
+      await Storage.setItem("mock.login", on ? "1" : "0");
+    },
+  });
   launch(showcase ? Showcase : undefined, { global: !showcase });
+  if (openPrefs) openSettings();
 }
 void preview();

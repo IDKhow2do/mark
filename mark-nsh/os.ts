@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 不依赖任何模块。实现由同目录的 Rust crate os/ 提供（macOS 与 Windows 各一份，接口相同）。
  * [OUTPUT]: 提供 Mark 界面层与系统层之间的唯一接口：类型 Point、Rect、Element、Target、Shot、TextRead、
- *           Project、Item、Intent、MoveTo、After、Reshoot、Permissions、PushKey、Heard、Keep、Kept、Overview、OverviewMark，MarkOS（读屏、截图、识字、剪贴板图片、权限、项目文件夹、源码目录、按住说话的键与听到的字），
+ *           Project、Item、Intent、MoveTo、After、Reshoot、Permissions、PermissionKind（四项授权）、TalkKey（⌃ 或 fn）、PushKey、Heard、Keep、Kept、Overview、OverviewMark，MarkOS（读屏、截图、识字、剪贴板图片、权限、项目文件夹、源码目录、按住说话的键与听到的字），
  *           以及 MarkOSAsync（耗时操作的后台版本，另有拿键盘、选中即冻结截图、框内元素、开始与停止听写、拍改后图）。真实实现见 os.native.ts。
  * [POS]: mark-nsh 的系统边界。界面（App / Overlay / Handle / Library）只经它碰系统；测试用 os.mock.ts 替身。
  *        改这里 = 改两边，先改接口、再改实现。
@@ -58,8 +58,12 @@ export type Overview = { base: string; covered: Rect; marks: OverviewMark[]; des
 // cuts：逐字的横向分界（全局 pt，共 字数+1 个，按 UTF-16 计字），只有 textLayout 给
 export type TextLine = { text: string; frame: Rect; cuts?: number[] };
 export type TextRead = { text: string; source: "selection" | "ocr"; lines: TextLine[] };
-export type Permissions = { accessibility: boolean; screen: boolean };
-// 按住说话键（macOS ⌃、Windows Ctrl）：按着没有、是不是单独按着（按下后没再按别的键）。按了多久由界面计
+// 辅助功能、屏幕录制；按住说话另要麦克风与语音识别。Windows 上都恒为 true
+export type Permissions = { accessibility: boolean; screen: boolean; microphone: boolean; speech: boolean };
+export type PermissionKind = keyof Permissions;
+// 按住说话用哪个键：⌃（Windows Ctrl，默认）或 fn（只有 macOS 读得到）
+export type TalkKey = "control" | "fn";
+// 按住说话键：按着没有、是不是单独按着（按下后没再按别的键）。按了多久由界面计
 export type PushKey = { held: boolean; alone: boolean };
 // 按住说话听到的：字（边说边更新）、最近的响度 0–1、识别结束没有、出错的一句话、用的语言（如 zh-CN）
 export type Heard = { text: string; level: number; done: boolean; error?: string; lang: string };
@@ -105,7 +109,8 @@ export type Reshoot = { bundle: string; title: string; was: Rect; area: Rect; be
 export interface MarkOS {
   // 权限：只查与跳到系统设置；不轮询、不弹系统框以外的东西
   permissions(): Permissions;
-  openPermissionSettings(kind: "accessibility" | "screen"): void;
+  // 麦克风与语音识别还没定时只弹系统的授权框，定过了才打开系统设置
+  openPermissionSettings(kind: PermissionKind): void;
 
   pointer(): Point;
   // 点下位置的最深元素链。Chromium / Electron 等需要先开无障碍树的应用，由实现负责开启。
@@ -148,7 +153,7 @@ export interface MarkOS {
   // Mark 自己的进程号：批注 Mark 本身时记进 app.pid。NSH 只给子进程的号，所以由系统层给
   ownPid(): number;
   // 按住说话：读键（便宜，界面每几十毫秒问一次；只读键盘状态，不要授权）与读听到的字（listen 之后）
-  pushKey(): PushKey;
+  pushKey(key?: TalkKey): PushKey;
   heard(): Heard;
 }
 

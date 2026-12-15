@@ -110,7 +110,7 @@ pub(super) fn display_at(p: Point) -> Display {
 
 /// Windows 读界面树和截图都不需要用户授权。
 pub fn permissions() -> Permissions {
-    Permissions { accessibility: true, screen: true }
+    Permissions { accessibility: true, screen: true, microphone: true, speech: true }
 }
 
 /// 没有对应的系统开关，什么也不做。
@@ -230,8 +230,11 @@ pub fn take_keyboard(_frame: Rect) -> bool {
 //  按住说话：Windows 先只认键（Ctrl 单独按着），听写还没做
 // ============================================================================
 
-/// Ctrl 是不是单独按着（没和 ⇧、Alt、Win 一起）。只经 cargo check。
-pub fn push_key() -> crate::types::PushKey {
+/// Ctrl 是不是单独按着（没和 ⇧、Alt、Win 一起）。Windows 读不到 fn，选了 fn 时恒为没按。只经 cargo check。
+pub fn push_key(key: crate::types::TalkKey) -> crate::types::PushKey {
+    if key != crate::types::TalkKey::Control {
+        return crate::types::PushKey::default();
+    }
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT};
     let down = |k: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY| unsafe { GetAsyncKeyState(i32::from(k.0)) } < 0;
     let held = down(VK_CONTROL);

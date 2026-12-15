@@ -1142,9 +1142,12 @@ mod tests {
             .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
             .collect();
         assert!(leftovers.is_empty());
-        // 写到不存在的只读位置会报错，不会留下半个文件。
-        let err = write_atomic(Path::new("/proc-does-not-exist/x/y.json"), b"{}");
-        assert!(err.is_err());
+        // 写不成（目标已是一个文件夹，各平台都改不了名）会报错，也不留下半个文件。
+        let blocked = t.0.join("blocked");
+        fs::create_dir_all(blocked.join("inside")).unwrap();
+        assert!(write_atomic(&blocked, b"{}").is_err());
+        let temps = fs::read_dir(&t.0).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".tmp")).count();
+        assert_eq!(temps, 0);
     }
 
     #[test]

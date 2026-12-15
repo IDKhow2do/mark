@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 dock 的落点、展开朝向与按压、pick 的开始 / 退出 / 文字开关 / 撤销、projects 的当前项目、新建、复制与件数跳动、
- *           ui 的面板与审阅下拉开关、self 的部件登记、geometry 的把手排布，design 的玻璃珠、状态按钮、提示与件数角标，
+ *           ui 的面板与审阅下拉开关、prefs 的开始标注快捷键（提示里写它）、self 的部件登记、geometry 的把手排布，design 的玻璃珠、状态按钮、提示与件数角标，
  *           NSH 的 Window、keymap、effect、signal、createMotion、LayoutAnimation。
  * [OUTPUT]: 提供 HandleWindow（常驻的把手窗口）、HandleBody（把手与按压换算，预览直接铺用）、Pill（把手本身，
  *           Stage 拿它画拖动影子，open 时是展开的样子，width 给收起途中的宽度，side 指定朝向，hop 时换朝向跳一下）、Morph（被边缘吸住时从胶囊变成细条的影子）、Tab（贴边细条，角上时贴墙的角不圆）、expanded（是否展开），holdHandle / collapseSoon（审阅下拉借用的停留计时）。
@@ -13,7 +13,7 @@
  */
 import { computed, createMotion, effect, keymap, LayoutAnimation, reduceMotion, signal, untracked, View } from "nsh";
 import { Window } from "nsh/desktop";
-import { Badge, C, CountBadge, glass, Group, Icon, layoutSpring, M, material, physics, R, Separator, SP, Tip, Toggle, ToolButton, Z } from "./design";
+import { Badge, badgeWidth, C, CountBadge, glass, Group, Icon, layoutSpring, M, material, physics, R, Separator, SP, Tip, Toggle, ToolButton, Z } from "./design";
 import {
   cancelPress,
   dock,
@@ -36,7 +36,8 @@ import type { Point } from "./os";
 import { picking, start, stop, textOn, toggleText, undo } from "./pick";
 import { copyPrompt, createProject, currentProject, lastMade, savedTick } from "./projects";
 import { Origin, part } from "./self";
-import { closeLibrary, closeReview, library, notify, openLibrary, openReview, review, reviewEdit, SHORTCUT, UNDO } from "./ui";
+import { prefs } from "./prefs";
+import { closeLibrary, closeReview, library, notify, openLibrary, openReview, review, reviewEdit, UNDO } from "./ui";
 
 
 // ---- 展开与收起：指针进来就弹开，离开后等 linger 再收，边缘来回不闪 ----
@@ -76,7 +77,7 @@ function tipText(key: TipKey): { label: string; keys?: string } {
   const project = currentProject();
   switch (key) {
     case "mark":
-      return picking() ? { label: "退出标注", keys: "Esc" } : { label: "标注", keys: keymap.label(SHORTCUT) };
+      return picking() ? { label: "退出标注", keys: "Esc" } : { label: "标注", keys: keymap.label(prefs().start) };
     case "text":
       return { label: textOn() ? "文字 · 开：拖动框文字" : "文字：拖动改为框文字" };
     case "handoff":
@@ -149,12 +150,13 @@ function popMotion(edge: Edge | undefined) {
   }).style;
 }
 
-// 件数角标：贴在按钮右上角。朝左展开时排布是镜像的，角标仍在按钮右上
+// 件数角标：贴在按钮右上角，左边缘钉在图标右边缘，字多了只往右长，压不到图标。
+// 朝左展开时排布是镜像的（按钮离右端 slot），仍按同一个左边缘摆，用 right 换算。
 // 只建一次：展开、收起只换位置，不重建（免得每次都丢下一批动画值）。拖动的影子用不动的 Badge
 function CornerCount(p: { slot: number; reverse: boolean; hidden: boolean; ghost?: boolean }) {
   const count = () => currentProject()?.items ?? 0;
   const has = computed(() => count() > 0);
-  const at = () => (p.reverse ? { right: p.slot - HANDLE.button / 2 - 5 } : { left: p.slot + HANDLE.button / 2 - Z.badge + 5 });
+  const at = () => (p.reverse ? { right: p.slot - Z.icon / 2 - badgeWidth(count()) } : { left: p.slot + Z.icon / 2 });
   return (
     <>
       {has() ? (

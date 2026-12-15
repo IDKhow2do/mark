@@ -3,12 +3,12 @@
  * [OUTPUT]: 提供 createMockOS、MockOS、MockOptions、demoScreen：内存里的假屏幕（一个嵌套的示例窗口、
  *           菜单栏和角落的通知按钮）、假项目文件夹、假剪贴板图片与假的冻结截图暂存。写批注、截图、冻结与切图、粘贴、打开文件夹、
  *           拿键盘、开始与停止听写、拍改后图、换根目录、搬组与选文件夹记入 Storage "mock.journal"。换根目录后只列新根目录下的组；选文件夹给 nextFolder 设好的路径，
- *           iCloud 云盘（与 MockOptions.syncedDocuments 时的桌面、文稿）下的路径算云盘。拍改后图时示例窗口在就拍到，MockOptions.windowGone 时找不回。按住说话的键由测试按下（pressPushKey），听到的话由 MockOptions.speech 给。
+ *           iCloud 云盘（与 MockOptions.syncedDocuments 时的桌面、文稿）下的路径算云盘。拍改后图时示例窗口在就拍到，MockOptions.windowGone 时找不回。按住说话的键由测试按下（pressPushKey，可指明按的是 ⌃ 还是 fn，只有界面问的正是那个键才算按着），授权可只给几项（其余算开着），听到的话由 MockOptions.speech 给。
  * [POS]: MarkOS 的测试与预览替身。界面开发、nsh test 和截图都跑在它上面；真实实现在 os/ crate。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 import { Storage } from "nsh";
-import type { Element, Heard, Item, MarkOS, Moved, Permissions, Point, Project, PushKey, Rect, Shot, Target, TextRead } from "./os";
+import type { Element, Heard, Item, MarkOS, Moved, Permissions, Point, Project, PushKey, Rect, Shot, TalkKey, Target, TextRead } from "./os";
 import type { Later } from "./system";
 
 // 假屏幕上的一个元素：children 从外到内
@@ -16,7 +16,7 @@ type Node = Element & { children?: Node[] };
 export type MockOptions = {
   screen?: Rect; // 主屏（逻辑点），默认 1920×1080
   seed?: boolean; // 预置两个示例项目
-  permissions?: Permissions;
+  permissions?: Partial<Permissions>;
   selection?: TextRead | null; // 前台应用当前选中的文字
   clipboardImage?: () => { w: number; h: number } | null; // 剪贴板里的图片（像素尺寸）；没有为 null
   changedScene?: boolean; // 再次选中同一扇窗口时当画面变了（这条另写全貌图）
@@ -31,7 +31,7 @@ export type MockOS = MarkOS &
     screen: Rect;
     movePointer(p: Point): void;
     frozen(): number[];
-    pressPushKey(key: PushKey): void;
+    pressPushKey(key: PushKey, which?: TalkKey): void;
     listening(): boolean;
     nextFolder(path: string | null): void; // 下一次选文件夹时「用户」选的（null 为取消）
   };
@@ -126,6 +126,7 @@ export function createMockOS(options: MockOptions = {}): MockOS {
   const bases = new Set<string>(); // 写下过的窗口底图
   let nextFrozen = 1;
   let key: PushKey = { held: false, alone: false };
+  let keyIs: TalkKey = "control";
   let heardChars: number | null = null; // 在听时已经「说」到第几个字；没在听为 null
   const LEGACY = "/Users/mark/Documents/Mark";
   let root = options.legacyRoot ? LEGACY : "/Users/mark/Mark";
@@ -159,9 +160,9 @@ export function createMockOS(options: MockOptions = {}): MockOS {
   const os: MockOS = {
     screen,
     movePointer: (p) => (pointer = p),
-    pressPushKey: (k) => (key = k),
+    pressPushKey: (k, which = "control") => ((key = k), (keyIs = which)),
     listening: () => heardChars !== null,
-    pushKey: () => key,
+    pushKey: (asked = "control") => (asked === keyIs ? key : { held: false, alone: false }),
     listen(langs) {
       if (options.speech && "error" in options.speech) throw Error(options.speech.error);
       heardChars = 0;
@@ -179,7 +180,7 @@ export function createMockOS(options: MockOptions = {}): MockOS {
       note("stopListening", null);
       return { text: was === null ? "" : spoken(), level: 0, done: true, lang: "zh-CN" };
     },
-    permissions: () => options.permissions ?? { accessibility: true, screen: true },
+    permissions: () => ({ accessibility: true, screen: true, microphone: true, speech: true, ...options.permissions }),
     openPermissionSettings: (kind) => note("openPermissionSettings", kind),
     pointer: () => pointer,
     hitTest(p): Target {

@@ -26,7 +26,7 @@ import { ghost, LAND_MS, landing, screens, shapeOf } from "./dock";
 import { anchorNear, center, chipAt, contains, hintOnTop, intersects, OPEN, PILL, screenAt, toLocal, union, type Screen } from "./geometry";
 import { Morph, Pill } from "./Handle";
 import { partLetter } from "./overview";
-import { TALK_KEY } from "./talk";
+import { talkKey } from "./talk";
 import type { Element, Point, Rect } from "./os";
 import {
   access,
@@ -246,14 +246,14 @@ function Highlight(p: { g: Glide }) {
 // 手势提示：手势用正文色，动作用次级色。文字开关开着时，拖动一项换成框文字
 const ALT = platform.os === "macos" ? "⌥" : "Alt";
 const POINT = ALT + " 单击";
-const TALK = "按住 " + TALK_KEY;
+const TALK = () => "按住 " + talkKey();
 const SHIFT = platform.os === "macos" ? "⇧" : "Shift";
 // ⌘ 拖动挪到；Windows 的 Win 键不好按，用 Ctrl（与按住说话不冲突：拖动中不开始听）
 const MOVE_KEY = platform.os === "macos" ? "⌘" : "Ctrl";
 const moveHeld = (m: { platform: boolean; control: boolean } | undefined) => !!(platform.os === "macos" ? m?.platform : m?.control);
 const gestures = (): [string, string][] =>
   textOn()
-    ? [["拖动", "框文字"], ["单击", "选元素"], [POINT, "记位置"], [TALK, "说话"], ["Esc", "退出"]]
+    ? [["拖动", "框文字"], ["单击", "选元素"], [POINT, "记位置"], [TALK(), "说话"], ["Esc", "退出"]]
     : [
         ["单击", "选元素"],
         ["↑↓", "范围"],
@@ -261,7 +261,7 @@ const gestures = (): [string, string][] =>
         [POINT, "记位置"],
         [SHIFT + " 单击", "多选"],
         [MOVE_KEY + " 拖动", "挪到"],
-        [TALK, "说话"],
+        [TALK(), "说话"],
         ["Esc", "退出"],
       ];
 // 按住 ⌥：单击记位置。全部屏共用：光标变十字、元素高亮让开，指针处画一个点并写出会记下的坐标，提示里 ⌥ 那一项亮起

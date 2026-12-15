@@ -14,6 +14,10 @@ import { joinSpoken, talk, unwatchTalk, watchTalk } from "./talk";
 
 const BUY = { x: 960, y: 540 }; // 「立即购买」按钮
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+// 等到状态成立（慢的机器上计时器会晚到）：最多 3 秒，每 20ms 看一次
+async function until(ready: () => boolean, ms = 3000) {
+  for (const end = Date.now() + ms; !ready(); await wait(20)) if (Date.now() > end) throw new Error("等不到状态");
+}
 const HELD = { held: true, alone: true };
 const UP = { held: false, alone: false };
 
@@ -111,11 +115,9 @@ test("没授权：不开麦克风，输入框上写去哪开", async () => {
 test("Esc 退出拾取：麦克风关掉，不留在听", async () => {
   const mock = await setup();
   mock.pressPushKey(HELD);
-  await wait(M.talkHold + 120);
-  expect(mock.listening()).toBe(true);
+  await until(() => mock.listening());
   stop();
-  await wait(120);
-  expect(mock.listening()).toBe(false);
+  await until(() => !mock.listening());
   expect(talk()).toBe(null);
   mock.pressPushKey(UP);
   unwatchTalk();

@@ -14,7 +14,7 @@ import { anchorNear, toLocal, type Screen } from "./geometry";
 import { draft, nudge, pasteShot, readArea, save, say, type Draft } from "./pick";
 import { describe } from "./prompt";
 import { part } from "./self";
-import { talk, TALK_KEY } from "./talk";
+import { talk, talkKey } from "./talk";
 
 // h：一行时的高度；line：一行字高；lines：最多长到几行
 export const COMPOSER = { w: 340, h: 86, quote: 30, line: 20, lines: 8 };
@@ -156,7 +156,7 @@ function Listening() {
       <Icon name="mic" size={13} color={C.mark} />
       {now.listening ? (
         <>
-          <Text style={{ fontFamily: F.ui, fontSize: T.caption, color: C.mark, flex: 1, numberOfLines: 1 }}>{`正在听… 松开 ${TALK_KEY} 结束`}</Text>
+          <Text style={{ fontFamily: F.ui, fontSize: T.caption, color: C.mark, flex: 1, numberOfLines: 1 }}>{`正在听… 松开 ${talkKey()} 结束`}</Text>
           <Wave levels={now.levels} />
         </>
       ) : (

@@ -1,6 +1,7 @@
 // [INPUT]: 依赖 Speech 的 SFSpeechRecognizer（只用本机识别）、AVFAudio 的 AVAudioEngine（麦克风）、AVFoundation 的麦克风授权，
 //          CoreGraphics 的事件源状态（按键与修饰键，不需要授权）。类经 objc2 运行时按名字取，不另加绑定 crate。
-// [OUTPUT]: 提供 push_key（按住说话键 ⌃ 的现状）、listen（开始听）、heard（听到的字与音量）、stop_listening（停下并取最终的字）。
+// [OUTPUT]: 提供 push_key（按住说话键 ⌃ 或 fn 的现状）、listen（开始听）、heard（听到的字与音量）、stop_listening（停下并取最终的字），
+//           microphone_status / speech_status（只查不弹）与 ask_microphone / ask_speech（没定时弹系统框，定过了返回 false）。
 // [POS]: 在 mac 中负责「按住说话」。一次至多一段在听；识别只在本机做（requiresOnDeviceRecognition），声音不出这台 Mac。
 //        先试 zh-CN，本机不支持再用 en-US。授权没定时在这里请求（系统弹框），拒绝了给一句去哪开的话。
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -16,7 +17,7 @@ use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyClass, AnyObject, Bool};
 use objc2_foundation::{NSBundle, NSError, NSString};
 
-use crate::types::{Heard, PushKey};
+use crate::types::{Heard, PushKey, TalkKey};
 use crate::{Error, Result};
 
 #[link(name = "Speech", kind = "framework")]
@@ -30,23 +31,28 @@ unsafe extern "C" {
 }
 
 // ============================================================================
-//  按住说话键：⌃ 单独按着（不和别的键组合）
+//  按住说话键：⌃ 或 fn 单独按着（不和别的键组合）
 // ============================================================================
 
 const COMBINED: i32 = 0; // kCGEventSourceStateCombinedSessionState：真人与合成的键鼠都算
 const KEY_DOWN: u32 = 10; // kCGEventKeyDown
 const FLAGS_CHANGED: u32 = 12; // kCGEventFlagsChanged
 const CONTROL: u64 = 0x0004_0000; // kCGEventFlagMaskControl
-// ⇧ ⌃ ⌥ ⌘ 与 Fn：除 ⌃ 外有一个按着就是组合键，不算按住说话
-const MODIFIERS: u64 = 0x0002_0000 | CONTROL | 0x0008_0000 | 0x0010_0000 | 0x0080_0000;
+const FN: u64 = 0x0080_0000; // kCGEventFlagMaskSecondaryFn
+// ⇧ ⌃ ⌥ ⌘ 与 Fn：除选定的键外有一个按着就是组合键，不算按住说话
+const MODIFIERS: u64 = 0x0002_0000 | CONTROL | 0x0008_0000 | 0x0010_0000 | FN;
 
-/// ⌃ 是不是单独按着。按下 ⌃ 之后又按过别的键（⌃A 之类的编辑键）就不算单独。
-pub fn push_key() -> PushKey {
+/// 选定的键（默认 ⌃）是不是单独按着。按下之后又按过别的键（⌃A、方向键之类）就不算单独。
+pub fn push_key(key: TalkKey) -> PushKey {
+    let mask = match key {
+        TalkKey::Control => CONTROL,
+        TalkKey::Fn => FN,
+    };
     let flags = unsafe { CGEventSourceFlagsState(COMBINED) } & MODIFIERS;
     let since_flags = unsafe { CGEventSourceSecondsSinceLastEventType(COMBINED, FLAGS_CHANGED) };
     let since_key = unsafe { CGEventSourceSecondsSinceLastEventType(COMBINED, KEY_DOWN) };
-    let held = flags & CONTROL != 0;
-    PushKey { held, alone: held && flags == CONTROL && since_key > since_flags }
+    let held = flags & mask != 0;
+    PushKey { held, alone: held && flags == mask && since_key > since_flags }
 }
 
 // ============================================================================
@@ -88,6 +94,41 @@ fn class(name: &std::ffi::CStr) -> Result<&'static AnyClass> {
 }
 
 // SFSpeechRecognizerAuthorizationStatus：0 未定、1 拒绝、2 受限、3 允许
+/// 语音识别授权的现状，只查不弹。框架载不进来时当未定。
+pub(super) fn speech_status() -> isize {
+    class(c"SFSpeechRecognizer").map(|cls| unsafe { msg_send![cls, authorizationStatus] }).unwrap_or(0)
+}
+
+// AVAuthorizationStatus：0 未定、1 受限、2 拒绝、3 允许
+/// 麦克风授权的现状，只查不弹。
+pub(super) fn microphone_status() -> isize {
+    let audio = NSString::from_str("soun"); // AVMediaTypeAudio
+    class(c"AVCaptureDevice").map(|cls| unsafe { msg_send![cls, authorizationStatusForMediaType: &*audio] }).unwrap_or(0)
+}
+
+/// 还没定时弹系统的语音识别授权框，不等回答，返回 true；定过了（允许或拒绝）返回 false，由调用方打开系统设置。
+pub(super) fn ask_speech() -> bool {
+    if speech_status() != 0 {
+        return false;
+    }
+    let Ok(cls) = class(c"SFSpeechRecognizer") else { return false };
+    let block = RcBlock::new(|_: isize| {});
+    let _: () = unsafe { msg_send![cls, requestAuthorization: &*block] };
+    true
+}
+
+/// 还没定时弹系统的麦克风授权框，不等回答，返回 true；定过了返回 false。
+pub(super) fn ask_microphone() -> bool {
+    if microphone_status() != 0 {
+        return false;
+    }
+    let Ok(cls) = class(c"AVCaptureDevice") else { return false };
+    let audio = NSString::from_str("soun");
+    let block = RcBlock::new(|_: Bool| {});
+    let _: () = unsafe { msg_send![cls, requestAccessForMediaType: &*audio, completionHandler: &*block] };
+    true
+}
+
 fn speech_allowed() -> Result<()> {
     let cls = class(c"SFSpeechRecognizer")?;
     let mut status: isize = unsafe { msg_send![cls, authorizationStatus] };
@@ -102,7 +143,6 @@ fn speech_allowed() -> Result<()> {
     if status == 3 { Ok(()) } else { Err(Error::new("没有语音识别授权：系统设置 › 隐私与安全性 › 语音识别")) }
 }
 
-// AVAuthorizationStatus：0 未定、1 受限、2 拒绝、3 允许
 fn microphone_allowed() -> Result<()> {
     let cls = class(c"AVCaptureDevice")?;
     let audio = NSString::from_str("soun"); // AVMediaTypeAudio
@@ -286,9 +326,18 @@ mod tests {
 
     #[test]
     fn push_key_reads_without_permission() {
-        // 只读系统的修饰键状态：不要授权、不弹框；测试时 ⌃ 没人按着
-        let k = push_key();
-        assert!(k.held || !k.alone);
+        // 只读系统的修饰键状态：不要授权、不弹框；⌃ 与 fn 都一样
+        for key in [TalkKey::Control, TalkKey::Fn] {
+            let k = push_key(key);
+            assert!(k.held || !k.alone);
+        }
+    }
+
+    #[test]
+    fn statuses_answer_without_prompting() {
+        // 只查不弹：0–3 之一
+        assert!((0..=3).contains(&microphone_status()));
+        assert!((0..=3).contains(&speech_status()));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 projects 的当前组、批注读取与 editSay / removeItem，prompt 的 describe，dock 的把手位置、展开范围与屏幕，
- *           geometry 的 dropAt，Handle 的停留计时（holdHandle / collapseSoon），ui 的审阅下拉与面板开关，
+ *           geometry 的 dropAt，Handle 的停留计时（holdHandle / collapseSoon），ui 的审阅下拉与面板开关，prefs 的 openSettings（顶行右边的齿轮），
  *           self 的部件登记，design 的纸面、状态按钮与变量，NSH Window / Scroll / Input / createMotion。
  * [OUTPUT]: 提供 ReviewWindow（审阅下拉窗口）、ReviewPanel（下拉本身，预览直接铺用）、reviewBox（下拉的全局位置与大小）
  *           与 escapeReview（Esc 先退改字，再收下拉）。
@@ -10,7 +10,7 @@
  *        它是不激活应用的面板：打开即拿键盘，前台仍是原应用，收起后不用点回去。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
-import { computed, createMotion, effect, Image, reduceMotion, Scroll, signal, Text, untracked, View } from "nsh";
+import { computed, createMotion, effect, Image, keymap, reduceMotion, Scroll, signal, Text, untracked, View } from "nsh";
 import { Input } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { Badge, C, F, Icon, Label, material, paper, physics, R, S, Separator, SP, T, ToolButton, Z, type Glyph } from "./design";
@@ -22,7 +22,8 @@ import { picking } from "./pick";
 import { currentProject, editSay, itemsOf, removeItem } from "./projects";
 import { describe } from "./prompt";
 import { Origin, part } from "./self";
-import { closeReview, openLibrary, review, reviewEdit } from "./ui";
+import { openSettings } from "./prefs";
+import { closeReview, openLibrary, PREFS, review, reviewEdit } from "./ui";
 
 // 尺寸：行高固定（话最多两行、下面一行目标），下拉的高度由行数推出，贴底时才能准确地放到把手上方
 export const REVIEW = { w: 312, row: 58, rows: 6, head: 20, empty: 36, foot: 28 };
@@ -193,6 +194,18 @@ export function ReviewPanel() {
         <Label size={T.caption} color={C.meta} flex>
           {project() ? `${project()!.name} · ${items().length} 条，新的在上` : "还没有组"}
         </Label>
+        <ToolButton
+          id="review-settings"
+          name="gear"
+          label={`设置 ${keymap.label(PREFS)}`}
+          tip
+          action={() => {
+            closeReview();
+            openSettings();
+          }}
+          size={REVIEW.head}
+          color={C.meta}
+        />
       </View>
       <View style={{ height: SP.s4 }} />
       {items().length ? (

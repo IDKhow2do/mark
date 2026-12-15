@@ -46,10 +46,16 @@ pub fn permissions() -> Permissions {
             let _ = screen::windows_at(p);
         });
     });
-    Permissions { accessibility: ax::trusted(), screen: capture::screen_allowed() }
+    Permissions {
+        accessibility: ax::trusted(),
+        screen: capture::screen_allowed(),
+        microphone: speech::microphone_status() == 3,
+        speech: speech::speech_status() == 3,
+    }
 }
 
 /// 先向系统登记一次授权请求（让 Mark 出现在列表里），再打开对应面板。
+/// 麦克风与语音识别还没定时只弹系统的授权框（用户点了「去开启」才弹），定过了再打开面板。
 pub fn open_permission_settings(kind: PermissionKind) -> Result<()> {
     let pane = match kind {
         PermissionKind::Accessibility => {
@@ -62,6 +68,18 @@ pub fn open_permission_settings(kind: PermissionKind) -> Result<()> {
         PermissionKind::Screen => {
             CGRequestScreenCaptureAccess();
             "Privacy_ScreenCapture"
+        }
+        PermissionKind::Microphone => {
+            if speech::ask_microphone() {
+                return Ok(());
+            }
+            "Privacy_Microphone"
+        }
+        PermissionKind::Speech => {
+            if speech::ask_speech() {
+                return Ok(());
+            }
+            "Privacy_SpeechRecognition"
         }
     };
     let link = format!("x-apple.systempreferences:com.apple.preference.security?{pane}");

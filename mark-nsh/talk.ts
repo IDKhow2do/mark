@@ -1,23 +1,24 @@
 /**
- * [INPUT]: 依赖 pick 的 picking / draft / say / box / down / up（选中与输入框）、system 的 os()（读键、读听到的字）
+ * [INPUT]: 依赖 pick 的 picking / draft / say / box / down / up（选中与输入框）、prefs 的 prefs（用哪个键、听写语言）与 talkLabel / langsOf、system 的 os()（读键、读听到的字）
  *           与 osAsync()（开始与停止听写）、design 的 M.talkHold，NSH signal。
- * [OUTPUT]: 提供 talk（正在听：响度的最近几格；或没听成的一句话）、TALK_KEY（按键的名字）、LANGS、joinSpoken（把听到的接在已写的话后面）、
+ * [OUTPUT]: 提供 talk（正在听：响度的最近几格；或没听成的一句话）、talkKey（按键现在的名字）、joinSpoken（把听到的接在已写的话后面）、
  *           watchTalk / unwatchTalk（拾取开始与结束时开关读键）。
- * [POS]: 按住说话。只在拾取中读键：⌃（Windows Ctrl）单独按住 M.talkHold 才开始听，松开即停，听到的字接进输入框，回车照常记下。
+ * [POS]: 按住说话。只在拾取中读键：设置里选的键（默认 ⌃，Windows Ctrl；macOS 可换 fn）单独按住 M.talkHold 才开始听，松开即停，听到的字接进输入框，回车照常记下。
  *        还没有输入框时，先像单击一样选中指针下的高亮（或点），再听。识别只在本机（系统层保证），声音不出这台电脑。
  *        按住时又按了别的键（⌃A 之类）就作废这段，输入框恢复原样。Esc 退出拾取、换一条草稿也一样作废。
- *        选 ⌃ 的理由：⌥ 已是记位置、⇧ 是多选、⌘ 是拖动挪到与 ⌘V / ⌘Z，Fn（🌐）是系统听写与表情；⌃ 单独按住在 macOS 文字输入与
+ *        听写语言按设置排在前面，本机识别不了再试另一个。
+ *        默认 ⌃ 的理由：⌥ 已是记位置、⇧ 是多选、⌘ 是拖动挪到与 ⌘V / ⌘Z，Fn（🌐）是系统听写与表情；⌃ 单独按住在 macOS 文字输入与
  *        Mark 里都没有含义（⌃ 单击是右键，但这里只认按住不点）。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
-import { platform, signal } from "nsh";
+import { signal } from "nsh";
 import { M } from "./design";
 import { box, down, draft, picking, say, up } from "./pick";
+import { langsOf, prefs, talkLabel } from "./prefs";
 import { os, osAsync } from "./system";
 
-export const TALK_KEY = platform.os === "macos" ? "⌃" : "Ctrl";
-// 先中文，本机识别不了再英文
-export const LANGS = ["zh-CN", "en-US"];
+// 按键现在的名字（设置里可换）
+export const talkKey = () => talkLabel(prefs().talk);
 // poll：读键与读字的间隔（不是视觉值）；bars：波形格数
 const TALK = { poll: 40, bars: 5 };
 
@@ -36,7 +37,7 @@ export function joinSpoken(base: string, heard: string) {
 }
 
 let timer: ReturnType<typeof setInterval> | null = null;
-let since: number | null = null; // ⌃ 单独按着从何时起（界面自己计时：Windows 不给按了多久）
+let since: number | null = null; // 按住说话的键单独按着从何时起（界面自己计时：Windows 不给按了多久）
 let session: { base: string; draft: unknown; ready: Promise<boolean> } | null = null;
 
 export function watchTalk() {
@@ -56,7 +57,7 @@ function tick() {
   if (!picking()) return unwatchTalk();
   // 没听成的那句话跟着那条草稿走：草稿没了就收起
   if (!session && talk() && !draft()) talk.set(null);
-  const key = os().pushKey();
+  const key = os().pushKey(prefs().talk);
   if (session) {
     // 换了草稿（Esc、记下、换一条）或按成了组合键：作废这段
     if ((session.draft !== null && draft() !== session.draft) || (key.held && !key.alone)) return cancel(true);
@@ -85,7 +86,7 @@ async function begin() {
   talk.set(null);
   talk.set({ listening: true, levels: Array(TALK.bars).fill(0) });
   const ready = osAsync()
-    .listen(LANGS)
+    .listen(langsOf(prefs().lang))
     .then(
       () => true,
       (e: unknown) => {

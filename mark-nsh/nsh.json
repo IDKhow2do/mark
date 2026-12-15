@@ -17,6 +17,7 @@
   "capabilities": {
     "application": true,
     "clipboard": true,
+    "openUrl": { "schemes": ["https"] },
     "windows": { "kinds": ["normal", "popup", "overlay"], "overlay": true },
     "fs": { "read": ["${homeDir}/Mark"] }
   }
