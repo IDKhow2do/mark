@@ -6,7 +6,7 @@
  *           shapes / drawing / typing（标注、正在画的一笔、正在打的字）、tool（手里的工具或橡皮擦，Pick）、styles / DEFAULT_STYLES / styleOf / setStyle（每个工具各记各的样式、颜色、粗细与实心）、
  *           recent（最近用过的颜色）、menu / toggleMenu（开着二级菜单的工具）、busy（正在导出）、keyTick（要回键盘）、
  *           startSnip（pin 时为截图并钉住）/ closeSnip、snipHover / snipDown / snipDrag / snipUp（指针）、nudge（方向键挪选区，⇧ 十倍）、undoInk / redoInk、canUndo / canRedo、
- *           commitText、pickTool、finish（复制 / 存进当前组 / 另存为 / 钉在屏上 / 批注：带画的图成为当前组里的一条区域批注，单击选的控件照原样记位置与标识，框的问选区正中，接着开输入框）、snipEscape、pixelSize（选区的像素尺寸），
+ *           commitText、pickTool、pinNow（右键或中键直接钉：没选时钉悬停吸附的那块）、finish（复制 / 存进当前组 / 另存为 / 钉在屏上 / 批注：带画的图成为当前组里的一条区域批注，单击选的控件照原样记位置与标识，框的问选区正中，接着开输入框）、snipEscape、pixelSize（选区的像素尺寸），
  *           以及纯函数 handlesOf / handleAt / resizeBy / snapRect / clipTo（选区的把手、拖把手改大小、吸附到哪一级、夹进屏幕）。
  * [POS]: 截图（类似 PixPin）的状态机，不画界面（Snipping.tsx 画）。截下指针所在的那块屏，盖一层可选的冻结画面：
  *        悬停吸附窗口或控件，单击选它、拖动框一块；选好后可拖动、拖把手改大小、方向键微调；选中工具在选区里画（矢量，导出时才成像素），
@@ -320,6 +320,21 @@ export function snipDrag(p: Point) {
     }
   }
 }
+// 右键或中键：直接钉在屏上。已选好就钉选区；还没选就钉悬停吸附到的那块（什么都没吸附到不动，免得钉上整块屏）
+export function pinNow() {
+  if (!session() || busy() || drag) return;
+  commitText();
+  closeMenu();
+  if (!sel()) {
+    const h = hoverRect();
+    if (!h) return;
+    chosen = hoverTarget ? { rect: h, target: hoverTarget } : null;
+    sel.set(h);
+    hoverRect.set(null);
+  }
+  void finish("pin");
+}
+
 export function snipUp(p: Point) {
   const d = drag;
   drag = null;

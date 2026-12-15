@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 依赖 system 的 os()（指针、截图目录）与 osAsync()（读剪贴板图片、写图、复制、另存为），projects 的 saveImageItem，dock 的屏幕列表，geometry 的 screenAt / clampRect / clamp，
  *           ui 的 notify，design 的 M.crumb（缩放比例露多久），NSH signal 与 fs/promises 的 readFile（钉图的字节，存进组与另存为用）。
- * [OUTPUT]: 提供钉在屏上的图：Pin、pins、pinRect（现在的范围）、pinPath（下一张钉图的文件名）、addPin、closePin、movePin、zoomPin（绕指针缩放）、resetPin（回到 100%）、
+ * [OUTPUT]: 提供钉在屏上的图：Pin、pins、pinRect（现在的范围）、pinPath（下一张钉图的文件名）、addPin、closePin、movePin、zoomPin（绕指针缩放）、edgeAt / resizeBy / resizePin（拖边或角改大小，保持比例、对边不动）、resetPin（回到 100%）、
  *           fadePin（透明度）、zoomShown（刚缩放过、露比例的那张）、copyPin、savePin（存进当前组）、saveAsPin、pinClipboard（钉住剪贴板里的图，只在用户点了才读剪贴板）、
  *           pinMenu（右键菜单开在哪张、哪儿）、focusedPin（拿着键盘的那张）。
  * [POS]: 钉图的状态与动作，不画界面（Pinned.tsx 画）。钉图只在这次运行里有，不存盘；图在截图的暂存目录里，下次启动时清掉。
@@ -60,6 +60,35 @@ export function zoomPin(id: string, factor: number, anchor: Point) {
     const k = zoom / p.zoom;
     return { ...p, zoom, at: { x: anchor.x - (anchor.x - p.at.x) * k, y: anchor.y - (anchor.y - p.at.y) * k } };
   });
+  flash(id);
+}
+// ---- 拖边改大小：贴着边 EDGE pt 以内按下就是拖边；保持比例，对边（拖角时对角）不动，只拖上下或左右边时另一向居中 ----
+export type Edge = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
+export const EDGE = 8;
+// 点 p 落在 r 的哪条边或哪个角上（都在 r 里面量）；太小的图边带收窄，中间总留一块能拖着挪
+export function edgeAt(r: Rect, p: Point): Edge | null {
+  if (p.x < r.x || p.y < r.y || p.x > r.x + r.w || p.y > r.y + r.h) return null;
+  const band = Math.min(EDGE, r.w / 4, r.h / 4);
+  const v = p.y - r.y <= band ? "n" : r.y + r.h - p.y <= band ? "s" : "";
+  const h = p.x - r.x <= band ? "w" : r.x + r.w - p.x <= band ? "e" : "";
+  return ((v + h) || null) as Edge | null;
+}
+// 从按下时的范围 from 拖了 (dx, dy)：新的缩放与左上角
+export function resizeBy(base: { w: number; h: number }, from: Rect, edge: Edge, dx: number, dy: number): { zoom: number; at: Point } {
+  const zw = edge.includes("e") ? (from.w + dx) / base.w : edge.includes("w") ? (from.w - dx) / base.w : 0;
+  const zh = edge.includes("s") ? (from.h + dy) / base.h : edge.includes("n") ? (from.h - dy) / base.h : 0;
+  // 拖角时两个方向各算一个，取变得多的那个（只横着拖也能缩）
+  const z0 = from.w / base.w;
+  const z = zw && zh ? (Math.abs(zw - z0) >= Math.abs(zh - z0) ? zw : zh) : zw || zh;
+  const zoom = clamp(z, ZOOM.min, ZOOM.max);
+  const w = base.w * zoom,
+    h = base.h * zoom;
+  const x = edge.includes("w") ? from.x + from.w - w : edge.includes("e") ? from.x : from.x + (from.w - w) / 2;
+  const y = edge.includes("n") ? from.y + from.h - h : edge.includes("s") ? from.y : from.y + (from.h - h) / 2;
+  return { zoom, at: { x, y } };
+}
+export function resizePin(id: string, from: Rect, edge: Edge, dx: number, dy: number) {
+  update(id, (p) => ({ ...p, ...resizeBy(p.base, from, edge, dx, dy) }));
   flash(id);
 }
 export function resetPin(id: string) {

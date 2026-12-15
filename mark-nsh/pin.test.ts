@@ -2,6 +2,7 @@
  * [INPUT]: 依赖 nsh/test、dock 的 useScreens（一块 2 倍屏）、pin.ts 的钉图状态与动作、snip.ts 的纯几何（handleAt / resizeBy / snapRect / clipTo）、os.mock.ts 的假剪贴板，system 的 install。
  * [OUTPUT]: 验证钉图绕指针缩放（指针下那一点不动，夹在 10%–800%）、⌘0 回到 100%、透明度夹在 20%–100%、挪动、关掉；
  *           钉住剪贴板图只在调用时读剪贴板，按屏幕倍数换成 pt、放在指针处并夹进可见区，没有图时说一句；
+ *           钉图贴着边与角认得出、拖边改大小保持比例（对边不动、单边时另一向居中、有下限）；
  *           截图选区的把手、拖把手改大小（翻过对边仍为正）、悬停吸附往外一级（太小的元素不算）、夹进屏幕。
  * [POS]: 钉图与截图选区的算术单测，不开窗口。端到端在 snip.test.tsx。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -9,7 +10,7 @@
 import { expect, test } from "nsh/test";
 import { useScreens } from "./dock";
 import { createMockOS } from "./os.mock";
-import { addPin, closePin, fadePin, movePin, pinClipboard, pinRect, pins, resetPin, zoomPin } from "./pin";
+import { addPin, closePin, edgeAt, fadePin, movePin, pinClipboard, pinRect, pins, resetPin, resizeBy as pinResize, zoomPin } from "./pin";
 import { clipTo, handleAt, resizeBy, snapRect } from "./snip";
 import { install } from "./system";
 
@@ -84,3 +85,36 @@ test("截图选区：把手、拖把手改大小（翻过对边仍为正）、�
   expect(snapRect({ chain: [el(8, 12)], window: win } as any, screen)).toEqual(win.frame);
   expect(snapRect({ chain: [] } as any, screen)).toEqual(screen);
 });
+
+test("贴着边与角：认得是哪条边、哪个角；中间与外面不算；小图边带收窄", () => {
+  const r = { x: 100, y: 100, w: 200, h: 100 };
+  expect(edgeAt(r, { x: 200, y: 150 })).toBe(null);
+  expect(edgeAt(r, { x: 50, y: 150 })).toBe(null);
+  expect(edgeAt(r, { x: 298, y: 150 })).toBe("e");
+  expect(edgeAt(r, { x: 102, y: 150 })).toBe("w");
+  expect(edgeAt(r, { x: 200, y: 103 })).toBe("n");
+  expect(edgeAt(r, { x: 200, y: 197 })).toBe("s");
+  expect(edgeAt(r, { x: 298, y: 197 })).toBe("se");
+  expect(edgeAt(r, { x: 101, y: 101 })).toBe("nw");
+  // 20×20 的小图：边带只有 5pt，正中还能拖着挪
+  const tiny = { x: 0, y: 0, w: 20, h: 20 };
+  expect(edgeAt(tiny, { x: 10, y: 10 })).toBe(null);
+  expect(edgeAt(tiny, { x: 19, y: 10 })).toBe("e");
+});
+
+test("拖边改大小：保持比例；拖右下角左上不动，拖左上角右下不动，拖右边上下居中；有上下限", () => {
+  const base = { w: 200, h: 100 };
+  const from = { x: 100, y: 100, w: 200, h: 100 };
+  // 右下角往外拖 100：宽 300 高 150，左上不动
+  expect(pinResize(base, from, "se", 100, 20)).toEqual({ zoom: 1.5, at: { x: 100, y: 100 } });
+  // 左上角往里拖：右下不动
+  const nw = pinResize(base, from, "nw", 100, 0);
+  expect(nw.zoom).toBe(0.5);
+  expect(nw.at).toEqual({ x: 200, y: 150 });
+  // 只拖右边：高跟着比例变，上下居中
+  const e = pinResize(base, from, "e", 200, 0);
+  expect(e).toEqual({ zoom: 2, at: { x: 100, y: 50 } });
+  // 缩到没有：停在下限，不翻过去
+  expect(pinResize(base, from, "e", -500, 0).zoom).toBe(0.1);
+});
+

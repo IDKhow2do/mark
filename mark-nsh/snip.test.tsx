@@ -3,7 +3,7 @@
  *           导出换成只有 PNG 头的替身 fakePng，宽高是选区的像素；preview.saveAs 是「用户」在另存为窗口里选的路径）。
  * [OUTPUT]: 验证截图：⌥W 与把手按钮都能开，悬停吸附控件并露像素尺寸，单击选它、拖动框一块；方向键挪选区（⇧ 十倍）；
  *           矩形、箭头、编号、文字各画一笔，⌘Z 撤销、⇧⌘Z 重做；复制（回车）、存进当前组（⌘S）、另存为（取消留在截图里，选好才写）、钉在屏上；
- *           钉图先拿着键盘（⌘C 复制、Esc 关），右键菜单是 Mark 自己画的（复制、关掉）；Esc 先放弃打的字，再放弃截图；没授权时不截、指去系统设置；
+ *           钉图先拿着键盘（⌘C 复制、Esc 关），右键菜单是 Mark 自己画的（复制、关掉）；截图层上右键直接钉（没选也没吸附时不动）；Esc 先放弃打的字，再放弃截图；没授权时不截、指去系统设置；
  *           工具条三区、条上只有颜色小点；二级菜单点 ⌄ 开收、换菜单、Esc 先收菜单、点画面收起照常画；各工具记各自的样式（下次截图还在）与最近颜色，导出带上（Storage "mock.render"）；
  *           新样式都画得出、都进导出；工具键 R A P T N M E 与打字时让键、提示写键；橡皮擦点哪擦哪、拖过去一串只算一步；截图并钉住选好就钉；
  *           批注这张图（按钮与 ⌘↩）：输入框锚在选区下方、带截下的图，不写字记作「见图」，位置与标识照单击选中的控件，图存成 shots/001-crop.png，
@@ -603,3 +603,19 @@ test("自选颜色存下来：重开 Mark 后最近用过里还有", async () =>
   expect(app.accessibility("snip-recent-0")?.name).toBe("最近 1");
   expect(app.shows("snip-recent-2")).toBe(false); // 坏值丢掉，三位的展开
 });
+
+test("右键直接钉：选好后在截图层上右键，钉在选区处；什么都没选也没吸附到时右键不动", async () => {
+  const app = await mark();
+  await snip(app);
+  await app.rightClick(SURFACE);
+  await app.wait(200);
+  expect(app.shows(SURFACE)).toBe(true);
+  expect(ops(app, "writePng").length).toBe(0);
+  await frame(app, { x: 300, y: 200, w: 240, h: 120 });
+  await app.rightClick(SURFACE);
+  await app.waitFor("pin-1-0");
+  expect(app.shows(SURFACE)).toBe(false);
+  expect(app.window("pin-1-0").state()!.bounds).toEqual({ origin: { x: 300, y: 200 }, size: { width: 240, height: 120 } });
+  expect(app.menu()).toBe(null);
+});
+

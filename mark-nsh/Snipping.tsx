@@ -36,6 +36,7 @@ import {
   menu,
   picker,
   pickTool,
+  pinNow,
   recent,
   pixelSize,
   redoInk,
@@ -597,7 +598,12 @@ export function SnipLayer(p: { screen: Screen }) {
     return <Menu t={t} at={popAt(bar, r, v, s.frame.h, bar.x + 1 + slotOf(t).x, untracked(() => menuHeight(t)))} />;
   };
   return (
-    <View style={{ flex: 1 }}>
+    <View
+      style={{ flex: 1 }}
+      // 右键或按一下滚轮：直接钉在屏上（菜单、工具条上的右键也算，截图层里没有别的右键菜单）
+      onContextMenu={pinNow}
+      onMouseUp={(e) => e.button === "middle" && pinNow()}
+    >
       {frozen() ? (
         <Image testID="snip-frozen" src={"file://" + frozen()} style={{ position: "absolute", left: 0, top: 0, width: s.frame.w, height: s.frame.h, pointerEvents: "none" }} />
       ) : null}

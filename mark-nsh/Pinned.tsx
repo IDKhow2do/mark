@@ -1,12 +1,12 @@
 /**
  * [INPUT]: 依赖 pin 的钉图状态与动作、design 的颜色、纸面、组件与 M.instant（要键盘的间隔）、system 的 os()（指针）与 osAsync()（拿键盘），NSH 的 Image、Text、View、computed、effect、untracked
  *           与 nsh/desktop 的 Window。
- * [OUTPUT]: 提供 PinWindows（每张钉图一扇无边框、浮在最上面的窗，带系统阴影）与 PinMenuWindow（右键菜单，Mark 自己画的，不用系统菜单），PinView（一张钉图的内容，预览铺用）。
- * [POS]: 钉图的界面，判断都在 pin.ts。新钉的图先拿着键盘；拖动挪位置；滚轮或捏合绕指针缩放，露一下百分比；⌥ 加滚轮改透明度；双击或 Esc 关；⌘C 复制；⌘0 回到 100%（键在 Mark.tsx 绑）。
+ * [OUTPUT]: 提供 PinWindows（每张钉图一扇无边框、浮在最上面的窗，带系统阴影）与 PinMenuWindow（右键菜单，Mark 自己画的，不用系统菜单；层级比钉图高一级，不会被钉图挡住），PinView（一张钉图的内容，预览铺用）。
+ * [POS]: 钉图的界面，判断都在 pin.ts。新钉的图先拿着键盘；拖动挪位置，贴着边或角拖改大小（保持比例，光标换成改大小）；滚轮或捏合绕指针缩放，露一下百分比；⌥ 加滚轮改透明度；双击或 Esc 关；⌘C 复制；⌘0 回到 100%（键在 Mark.tsx 绑）。
  *        钉图与截图层一样是不激活应用的面板：按下时请系统层把它定为键盘窗口，前台仍是原应用。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
-import { computed, effect, Image, Text, untracked, View } from "nsh";
+import { computed, effect, Image, signal, Text, untracked, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { C, F, Icon, M, paper, R, SP, T, Z, type Glyph } from "./design";
 import { clampRect, screenAt } from "./geometry";
@@ -15,6 +15,9 @@ import type { Point, Rect } from "./os";
 import {
   closePin,
   copyPin,
+  edgeAt,
+  resizePin,
+  type Edge,
   fadePin,
   focusedPin,
   pinMenu,
@@ -48,25 +51,39 @@ async function takeKeys(id: string) {
     await new Promise((r) => setTimeout(r, KEY.every));
   }
 }
+// 贴着边与角：换成改大小的光标
+const EDGE_CURSOR = { n: "ns-resize", s: "ns-resize", e: "ew-resize", w: "ew-resize", ne: "nesw-resize", sw: "nesw-resize", nw: "nwse-resize", se: "nwse-resize" } as const;
 export function PinView(p: { pin: Pin }) {
   const id = p.pin.id;
   const pin = () => pins().find((x) => x.id === id) ?? p.pin;
-  let grab: { from: Point; at: Point } | null = null;
+  // 按下时：贴着边就是拖边改大小（edge），否则拖着挪
+  let grab: { from: Point; at: Point; edge: Edge | null; rect: Rect } | null = null;
+  const near = signal<Edge | null>(null);
   const take = () => void takeKeys(id);
   return (
     <View
       testID={id}
       accessibilityLabel={`钉图 ${Math.round(pin().zoom * 100)}% 透明度 ${Math.round(pin().opacity * 100)}%`}
-      style={{ flex: 1, opacity: pin().opacity, borderWidth: 1, borderColor: focusedPin() === id ? C.mark : C.line, cursor: "move" }}
+      style={{ flex: 1, opacity: pin().opacity, borderWidth: 1, borderColor: focusedPin() === id ? C.mark : C.line, cursor: near() ? EDGE_CURSOR[near()!] : "move" }}
+      onMouseMove={(e) => {
+        const r = pinRect(pin());
+        if (!grab) near.set(edgeAt({ x: 0, y: 0, w: r.w, h: r.h }, e.position));
+      }}
+      onMouseLeave={() => !grab && near.set(null)}
       onTouchStart={() => {
         take();
         pinMenu.set(null);
-        grab = { from: os().pointer(), at: pin().at };
+        const from = os().pointer(),
+          rect = pinRect(pin());
+        grab = { from, at: pin().at, edge: edgeAt(rect, from), rect };
       }}
       onTouchMove={() => {
         if (!grab) return;
         const now = os().pointer();
-        movePin(id, { x: grab.at.x + now.x - grab.from.x, y: grab.at.y + now.y - grab.from.y });
+        const dx = now.x - grab.from.x,
+          dy = now.y - grab.from.y;
+        if (grab.edge) resizePin(id, grab.rect, grab.edge, dx, dy);
+        else movePin(id, { x: grab.at.x + dx, y: grab.at.y + dy });
       }}
       onTouchEnd={() => (grab = null)}
       onTouchCancel={() => (grab = null)}
@@ -188,7 +205,7 @@ export function PinMenuWindow() {
           frame="none"
           transparent
           shadow={false}
-          level="floating"
+          level="aboveDock"
           workspaces="all"
           activate={false}
           focusable
