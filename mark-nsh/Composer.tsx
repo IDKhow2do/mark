@@ -1,0 +1,188 @@
+/**
+ * [INPUT]: 依赖 pick 的草稿、批注文字、空回车的提醒 nudge 与确认动作，geometry 的 anchorNear，prompt 的 describe，
+ *           design 的纸面与图标，self 的部件登记，talk 的按住说话状态，NSH View / Text / signal 与 nsh/base 的 Input。
+ * [OUTPUT]: 提供 Composer：贴着框出现的输入框，COMPOSER 尺寸常量，composerSize（随行数长高后的尺寸）。
+ * [POS]: Stage 里的就地输入。位置只由框决定：框下边外侧，放不下去上边外侧，都放不下（几乎整屏）进框里右下角；
+ *        始终留在本屏可见区内。回车记下，⇧回车换行，最多长到 8 行，再多就在框里滚动。粘贴过图片时标题行右侧标出已附几张。
+ *        按住说话时标题行换成「正在听… 松开 ⌃ 结束」与波形，听到的字直接进输入框；没听成时那一行写原因。
+ * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+ */
+import { signal, Text, View } from "nsh";
+import { Input } from "nsh/base";
+import { C, ease, enter, F, Icon, material, paper, R, S, T, type Glyph } from "./design";
+import { anchorNear, toLocal, type Screen } from "./geometry";
+import { draft, nudge, pasteShot, readArea, save, say, type Draft } from "./pick";
+import { describe } from "./prompt";
+import { part } from "./self";
+import { talk, TALK_KEY } from "./talk";
+
+// h：一行时的高度；line：一行字高；lines：最多长到几行
+export const COMPOSER = { w: 340, h: 86, quote: 30, line: 20, lines: 8 };
+const GLYPH: Record<Draft["kind"], Glyph> = { element: "element", area: "area", point: "point", text: "text" };
+// 输入框里文字的高度（随打字变化），换一条草稿时回到一行
+const textHeight = signal<number>(COMPOSER.line);
+const extra = (d: Draft) => (d.kind === "text" ? COMPOSER.quote : 0);
+const inputHeight = (h: number) => Math.min(Math.max(h, COMPOSER.line), COMPOSER.line * COMPOSER.lines) + 10;
+// 现在的尺寸与最高时的高度（按最高时选放在框的哪一边，长高时不换边）
+export const composerSize = (d: Draft, text = textHeight()) => ({ w: COMPOSER.w, h: COMPOSER.h - 30 + inputHeight(text) + extra(d) });
+const tallest = (d: Draft) => COMPOSER.h - 30 + inputHeight(Infinity) + extra(d);
+
+export function Composer(p: { screen: Screen }) {
+  const ref = part("Composer", "就地输入框");
+  const d = () => draft()!;
+  textHeight.set(COMPOSER.line);
+  const size = () => composerSize(d());
+  const at = () => toLocal({ ...anchorNear(d().rect, size(), p.screen.visible, tallest(d())), ...size() }, p.screen);
+  // 从目标一侧浮出：在目标下方就从上往下落 4pt，同时由 0.97 放大到 1
+  const motion = enter(d().rect.y > at().y ? 4 : -4, 0.97);
+  return (
+    <View
+      ref={ref}
+      testID="composer"
+      macos={material.macos}
+      windows={material.windows}
+      style={{
+        ...paper(R.card, S.dialog),
+        ...motion,
+        position: "absolute",
+        left: at().x,
+        top: at().y,
+        width: size().w,
+        height: size().h,
+        paddingHorizontal: 12,
+        paddingVertical: 10,
+        gap: 8,
+      }}
+    >
+      {talk() ? <Listening /> : null}
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, height: 18, display: talk() ? "none" : "flex" }}>
+        <Icon name={GLYPH[d().kind]} size={13} color={C.mark} />
+        <Text testID="target" style={{ fontFamily: F.ui, fontSize: T.caption, color: C.sub, numberOfLines: 1, flex: 1 }}>
+          {d().kind === "text" ? "文字" : describe(d())}
+        </Text>
+        {d().pasted ? (
+          <View testID="pasted" style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+            <Icon name="image" size={12} color={C.sub} />
+            <Text style={{ fontFamily: F.ui, fontSize: T.caption, color: C.sub }}>{`已附 ${d().pasted} 张图`}</Text>
+          </View>
+        ) : null}
+        {d().kind === "area" && !d().saved ? (
+          <View testID="readText" onPress={readArea} tooltip="其实是要框文字" style={{ cursor: "pointer" }}>
+            <Text style={{ fontFamily: F.ui, fontSize: T.caption, color: C.mark }}>读文字</Text>
+          </View>
+        ) : null}
+      </View>
+      {d().kind === "text" ? (
+        <View style={{ backgroundColor: C.raised, borderRadius: R.xs, paddingHorizontal: 8, height: 24, justifyContent: "center" }}>
+          <Text testID="quote" style={{ fontFamily: F.ui, fontSize: T.caption, color: C.ink, numberOfLines: 1 }}>
+            {(d().text ?? "").replace(/\s+/g, " ")}
+          </Text>
+        </View>
+      ) : null}
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "flex-end",
+          gap: 8,
+          height: inputHeight(textHeight()) + 4,
+          paddingBottom: 2,
+          borderRadius: R.input - 2,
+          borderWidth: 1,
+          borderColor: nudge() ? C.mark : C.lineStrong,
+          backgroundColor: C.paper,
+          paddingLeft: 10,
+          paddingRight: 3,
+        }}
+      >
+        <Input
+          testID="note"
+          autoFocus
+          multiline
+          submitBehavior="submit"
+          value={say()}
+          placeholder={nudge() ? "先写一句要改什么，Esc 放弃这条" : d().kind === "text" ? "要改什么？回车记下" : "要改什么？回车记下，⇧回车换行"}
+          onChange={(e) => {
+            say.set(e.value);
+            nudge.set(false);
+          }}
+          onContentSizeChange={(e) => textHeight.set(e.size.height)}
+          onPaste={(e) => {
+            // 粘贴图片 = 现在就记下这条（拿到编号），图存成 shots/NNN-paste.png，输入框留着接着写；文字照常插入
+            if (e.files.some((f) => f.type.startsWith("image/"))) void pasteShot();
+          }}
+          onSubmit={save}
+          style={{
+            flex: 1,
+            height: inputHeight(textHeight()),
+            lineHeight: COMPOSER.line,
+            fontFamily: F.ui,
+            fontSize: T.base,
+            color: C.ink,
+            placeholderColor: C.faint,
+            caretColor: C.mark,
+          }}
+        />
+        <View
+          testID="save"
+          role="button"
+          accessibilityLabel="记下 · 回车"
+          tooltip="记下 · 回车"
+          onPress={save}
+          style={{
+            ...ease(),
+            width: 28,
+            height: 28,
+            borderRadius: R.button - 3,
+            backgroundColor: C.mark,
+            alignItems: "center",
+            justifyContent: "center",
+            cursor: "pointer",
+          }}
+          hoverStyle={{ backgroundColor: C.markHover }}
+          activeStyle={{ transform: "scale(0.94)" }}
+        >
+          <Icon name="check" size={15} color={C.inverse} />
+        </View>
+      </View>
+    </View>
+  );
+}
+
+// 按住说话时顶上一行：正在听（麦克风、波形、松开哪个键），或没听成的那句话（去哪开授权）
+function Listening() {
+  const now = talk()!;
+  return (
+    <View testID="listening" style={{ flexDirection: "row", alignItems: "center", gap: 6, height: 18 }}>
+      <Icon name="mic" size={13} color={C.mark} />
+      {now.listening ? (
+        <>
+          <Text style={{ fontFamily: F.ui, fontSize: T.caption, color: C.mark, flex: 1, numberOfLines: 1 }}>{`正在听… 松开 ${TALK_KEY} 结束`}</Text>
+          <Wave levels={now.levels} />
+        </>
+      ) : (
+        <Text testID="talk-error" style={{ fontFamily: F.ui, fontSize: T.caption, color: C.mark, flex: 1, numberOfLines: 1 }}>
+          {now.error}
+        </Text>
+      )}
+    </View>
+  );
+}
+// 波形：最近几格响度，每格一根竖条，静音时是一排小点
+const WAVE = { bar: 2, gap: 2, rest: 3, tall: 14 };
+function Wave(p: { levels: number[] }) {
+  return (
+    <View testID="wave" style={{ flexDirection: "row", alignItems: "center", gap: WAVE.gap, height: WAVE.tall }}>
+      {p.levels.map((l) => (
+        <View
+          style={{
+            ...ease(),
+            width: WAVE.bar,
+            height: WAVE.rest + (WAVE.tall - WAVE.rest) * Math.max(0, Math.min(1, l)),
+            borderRadius: R.pill,
+            backgroundColor: C.mark,
+          }}
+        />
+      ))}
+    </View>
+  );
+}

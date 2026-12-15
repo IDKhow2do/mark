@@ -1,0 +1,555 @@
+#!/usr/bin/env node
+// [INPUT]: 依赖 Node（child_process、fs）、swiftc、nsh 0.9.0（打包 ../Probe.tsx）、同目录的 Fixture.swift 与 drive.swift。
+// [OUTPUT]: node proof/run.mjs [--no-build]：在本机真实屏幕上按用户的用法走一遍 Mark 的拾取，最后让夹具「改过了」拍改后图对照。逐条打印 PASS / FAIL，有 FAIL 以 1 退出；
+//           产物（过程截图 sN-*.png、日志、批注里的图）都在 /tmp/mark-proof。
+// [POS]: mark-nsh 的真机验收。自建夹具应用、打包验收用的 Mark（Probe.tsx，项目文件夹在 /tmp、不注册 ⌥⌘M、不碰剪贴板），
+//        只向这两个进程发合成输入（drive 每一步都核对），跑完退出二者。不按 ⌘V：系统粘贴事件会带上用户剪贴板里的内容。不碰用户的应用、用户的 Mark 与 ~/Mark。
+//        验收包删掉 mark:// 链接的登记再签名，不跟用户的 Mark 抢链接；也不 open mark:// 链接（会交给用户的 Mark）。
+//        要求屏幕没锁、本终端有辅助功能与屏幕录制授权；会把夹具叫到前台。用户一动键鼠就中止（drive 看 HID 空闲时间）：
+//        不再发事件，退出二者，删掉过程截图，打印 ABORTED: user input 并以 3 退出。不进 verify.sh。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+import { execFileSync, spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const MARK = path.resolve(HERE, "..");
+const OUT = "/tmp/mark-proof";
+const FIX = `${OUT}/Fixture.app`;
+const PROBE = process.env.MARK_PROBE ?? `${OUT}/out/MarkProbe.app/Contents/MacOS/MarkProbe`; // 可换成别的验收包（比如修之前的）
+const build = !process.argv.includes("--no-build");
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let failed = 0;
+let aborted = false;
+const pass = (what) => console.log("PASS", what);
+const fail = (what) => (failed++, console.log("FAIL", what));
+const check = (ok, what) => (ok ? pass(what) : fail(what));
+
+// ---- 构建 ----
+fs.mkdirSync(OUT, { recursive: true });
+for (const f of fs.readdirSync(OUT)) if (/^s\d.*\.png$|\.log$/.test(f)) fs.rmSync(`${OUT}/${f}`);
+for (const f of fs.readdirSync(OUT)) if (f.startsWith("批注 ")) fs.rmSync(`${OUT}/${f}`, { recursive: true, force: true });
+if (build || !fs.existsSync(`${OUT}/drive`)) execFileSync("swiftc", ["-O", `${HERE}/drive.swift`, "-o", `${OUT}/drive`], { stdio: "inherit" });
+if (build || !fs.existsSync(FIX)) {
+  fs.rmSync(FIX, { recursive: true, force: true });
+  fs.mkdirSync(`${FIX}/Contents/MacOS`, { recursive: true });
+  execFileSync("swiftc", ["-O", `${HERE}/Fixture.swift`, "-o", `${FIX}/Contents/MacOS/Fixture`], { stdio: "inherit" });
+  fs.writeFileSync(
+    `${FIX}/Contents/Info.plist`,
+    `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.stem.mark.fixture</string>` +
+      `<key>CFBundleName</key><string>MarkFixture</string><key>CFBundleExecutable</key><string>Fixture</string>` +
+      `<key>CFBundlePackageType</key><string>APPL</string><key>NSPrincipalClass</key><string>NSApplication</string></dict></plist>`,
+  );
+  execFileSync("codesign", ["--force", "--sign", "-", FIX]);
+}
+if (build || !fs.existsSync(PROBE)) {
+  execFileSync("nsh", ["package", "Probe.tsx", "--target", "macos", "--name", "MarkProbe", "--id", "dev.stem.mark.probe", "-o", `${OUT}/out`], {
+    cwd: MARK,
+    stdio: "inherit",
+  });
+  // 验收包不认 mark:// 链接：删掉 nsh.json 带进来的 CFBundleURLTypes 再签名，系统不会把用户的链接交给它
+  const app = `${OUT}/out/MarkProbe.app`;
+  try {
+    execFileSync("/usr/libexec/PlistBuddy", ["-c", "Delete :CFBundleURLTypes", `${app}/Contents/Info.plist`], { stdio: "ignore" });
+  } catch {}
+  execFileSync("codesign", ["--force", "--deep", "--sign", "-", app], { stdio: "ignore" });
+}
+
+// ---- 驱动与日志 ----
+const env = { ...process.env };
+// 用户一动键鼠就停（drive 比对 HID 空闲时间与上一个合成事件）：不再发任何事件，退出夹具与验收用的 Mark
+class Aborted extends Error {}
+function drive(...args) {
+  let out;
+  try {
+    out = execFileSync(`${OUT}/drive`, args.map(String), { env, encoding: "utf8" }).trim();
+  } catch (e) {
+    out = String(e.stdout ?? "") + String(e.message ?? "");
+  }
+  if (out.includes("DRIVE abort: user input")) throw new Aborted("ABORTED: user input");
+  if (out.includes("DRIVE abort") || out.includes("Command failed")) throw Error(out);
+  return out;
+}
+const lines = (file) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n") : []);
+const proof = () =>
+  lines(`${OUT}/probe.log`)
+    .filter((l) => l.includes("PROOF "))
+    .map((l) => JSON.parse(l.slice(l.indexOf("PROOF ") + 6)));
+const keysToFixture = () => lines(`${OUT}/fixture.log`).filter((l) => l.startsWith("FIXTURE key")).length;
+async function until(test, what, ms = 6000) {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) {
+    drive("user");
+    const found = test();
+    if (found) return found;
+  }
+  throw Error("等不到：" + what);
+}
+const last = (what) => proof().filter((p) => p.what === what).at(-1);
+const after = (n, what, test = () => true) => () => proof().slice(n).find((p) => p.what === what && test(p));
+const since = (n, what) => proof().slice(n).filter((p) => p.what === what);
+// 打下一段日志的位置；之后只看新的
+const mark = () => proof().length;
+function screenshot(name, r) {
+  const x = Math.max(0, Math.round(r.x)),
+    y = Math.max(0, Math.round(r.y));
+  execFileSync("screencapture", ["-x", "-R", `${x},${y},${Math.round(r.w)},${Math.round(r.h)}`, `${OUT}/${name}.png`]);
+}
+const union = (a, b) => {
+  const x = Math.min(a.x, b.x),
+    y = Math.min(a.y, b.y);
+  return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y };
+};
+const grow = (r, d) => ({ x: r.x - d, y: r.y - d, w: r.w + 2 * d, h: r.h + 2 * d });
+// 输入框挨着框：下边外侧 10pt、上边外侧 10pt，或在框里
+function beside(c, r) {
+  const below = Math.abs(c.y - (r.y + r.h + 10)) <= 1;
+  const above = Math.abs(c.y + c.h - (r.y - 10)) <= 1;
+  const inside = c.x >= r.x - 1 && c.y >= r.y - 1 && c.x + c.w <= r.x + r.w + 1 && c.y + c.h <= r.y + r.h + 1;
+  return below ? "below" : above ? "above" : inside ? "inside" : null;
+}
+const stat = (s) => Object.fromEntries([...s.matchAll(/(\w+)=([\d.]+)/g)].map((m) => [m[1], Number(m[2])]));
+const saves = (n) => since(n, "saved");
+// 审阅下拉里的行（辅助功能树里标识为 review-row-N 的元素）
+const reviewRows = () => drive("ax").split("\n").filter((l) => /^DRIVE ax review-row-\d+ /.test(l));
+
+// ---- 开始：没锁屏、用户的 Mark 没在拾取 ----
+drive("check");
+// 从这一刻起看着用户：之后任何真人键鼠都会让下一步中止
+fs.writeFileSync(`${OUT}/last-post`, String(Date.now() / 1000));
+let fixture, probe;
+try {
+  execFileSync("open", ["-n", "--stdout", `${OUT}/fixture.log`, "--stderr", `${OUT}/fixture.log`, FIX]);
+  const ready = await until(() => lines(`${OUT}/fixture.log`).find((l) => l.startsWith("FIXTURE ready")), "夹具启动");
+  fixture = Number(/pid=(\d+)/.exec(ready)[1]);
+  env.FX_PID = String(fixture);
+  await sleep(500);
+  const [bx, by, bw, bh] = drive("bounds").split("\n")[0].split(" ").slice(2).map(Number);
+  const win = { x: bx, y: by, w: bw, h: bh };
+  console.log("夹具窗口", win);
+  const front = () => drive("front").includes(`DRIVE front ${fixture} `);
+  // 夹具里的东西（与 Fixture.swift 的布局一致）
+  const BUTTON = { x: bx + bw * 0.18, y: by + 28 + (bh - 28) * 0.4 };
+  const LABEL = { x: bx + bw * 0.3, y: by + bh * 0.2 };
+  const HEAD = { x0: bx + 55, x1: bx + 770, y: by + 28 + 112 }; // 大字那一行，从左边空白拖到右边空白
+  const EMPTY = { x0: bx + 720, y0: by + 450, x1: bx + 880, y1: by + 560 }; // 右下角没有字的青色空白
+  const SLOW = { x: bx + 360, y: by + 28 + 240 }; // 夹具的「慢识字」开关：开着时验收用的 Mark 识这扇窗口的字故意慢
+  const TEXT_WARM = 300; // 预读好后再停一下才拖（人对准起点那个字也要这么久）
+  // 夹具自己激活不了（系统不让）：先点一下它的空白处把它叫到前台，再启动验收用的 Mark
+  drive("focus", bx + bw * 0.85, by + bh * 0.85);
+  await until(front, "夹具成为前台");
+  pass("夹具在前台");
+  const log = fs.openSync(`${OUT}/probe.log`, "w");
+  probe = spawn(PROBE, [], { stdio: ["ignore", log, log], detached: false });
+  env.PROBE_PID = String(probe.pid);
+  await until(() => last("picking")?.on, "验收用的 Mark 开始拾取", 10000);
+  check(front(), "开始拾取后前台仍是夹具");
+  const keys0 = keysToFixture();
+  // 再开始拾取：点把手上的「标注」，和用户一样
+  // 点把手上的「文字」：先指一下把手让它展开，和人一样
+  async function pressText() {
+    if (!drive("ax").includes("DRIVE ax textToggle ")) {
+      drive("hoverid", "pick");
+      await until(() => drive("ax").includes("DRIVE ax textToggle "), "悬停把手后露出「文字」", 3000);
+    }
+    drive("press", "textToggle");
+  }
+  async function restart(what) {
+    const n = mark();
+    drive("press", "pick");
+    await until(after(n, "picking", (p) => p.on), what);
+    await sleep(300);
+  }
+
+  // ---- 一：悬停。指针移到夹具的按钮上，高亮的是按钮 ----
+  let n = mark();
+  drive("move", BUTTON.x - 40, BUTTON.y - 30, "wait", 120, "move", BUTTON.x, BUTTON.y);
+  const hov = await until(after(n, "hovered", (p) => p.role === "AXButton"), "悬停高亮按钮");
+  check(/夹具按钮/.test(hov.label ?? ""), `悬停高亮的是按钮（${hov.label}）`);
+  await sleep(350);
+  screenshot("s1-hover", win);
+  const flips = since(n, "hovered").length;
+  check(flips <= 3, `悬停到按钮只换了 ${flips} 次高亮（不闪）`);
+
+  // ---- 一（续）：热区。「左键」「右键」共用 x=540 这条边；在共边上每 16ms 抖 ±3pt 抖 1 秒，高亮至多换一次 ----
+  const SIDE = { edge: bx + 540, y: by + 28 + 240 };
+  n = mark();
+  drive("move", SIDE.edge - 30, SIDE.y, "wait", 200);
+  await until(after(n, "hovered", (p) => p.label === "左键"), "悬停高亮「左键」");
+  let seed = 7;
+  const wobble = () => ((seed = (seed * 48271) % 2147483647) / 2147483647) * 6 - 3;
+  const path = [];
+  for (let t = 0; t < 1000; t += 16) path.push("move", (SIDE.edge + wobble()).toFixed(1), SIDE.y, "wait", 16);
+  n = mark();
+  drive(...path);
+  await sleep(300);
+  const edgeFlips = since(n, "hovered").length;
+  console.log(`共边抖动 1 秒（±3pt，每 16ms 一步）：高亮换了 ${edgeFlips} 次`);
+  check(edgeFlips <= 1, `共边抖动 1 秒高亮只换了 ${edgeFlips} 次`);
+  drive("move", SIDE.edge + 40, SIDE.y);
+  await until(() => last("hovered")?.label === "右键", "走进「右键」里就换过去", 2000);
+  pass("走进「右键」里高亮跟过去");
+
+  // ---- 二：框区域，打字，回车记下；核对两张图与框里的字 ----
+  n = mark();
+  drive("drag", bx + bw * 0.04, by + bh * 0.12, bx + bw * 0.8, by + bh * 0.34);
+  const area = await until(after(n, "draft", (p) => p.open), "框区域后出现输入框");
+  check(area.kind === "area", "框出来的是区域");
+  check(area.window?.title === "Mark 验收夹具", `目标窗口是夹具（${area.window?.title}）`);
+  check(!!beside(area.composer, area.rect), `输入框挨着框（${beside(area.composer, area.rect)}）`);
+  await until(after(n, "takeKeyboard"), "输入框出现时要键盘");
+  check(last("takeKeyboard").key === true, "拾取层拿到键盘（不激活 Mark）");
+  await sleep(400);
+  screenshot("s2-area", union(win, area.composer));
+  drive("type", "夹具区域ok");
+  await until(() => last("say")?.text === "夹具区域ok", "打的字进了输入框");
+  pass("打字到了输入框");
+  check(keysToFixture() === keys0, "按键没有漏给夹具");
+  check(front(), "打字时前台仍是夹具");
+  drive("key", "return");
+  await until(after(n, "saved", (p) => p.item.say === "夹具区域ok" && p.item.shots.length === 2), "回车记下并切图", 10000);
+  pass("回车记下并切图");
+  const saved = await until(after(n, "saved", (p) => p.item.say === "夹具区域ok" && p.item.shots.length === 2 && p.item.text), "补写框里的字", 30000);
+  const shots = saved.item.shots.map((s) => `${saved.path}/${s}`);
+  check(saved.item.shots[0].endsWith("-context.png") && saved.item.shots[1].endsWith("-crop.png"), "两张图：全貌在前、局部在后");
+  check(/夹具/.test(saved.item.place ?? ""), `位置说明：${saved.item.place}`);
+  check(/FIXTURE/.test(saved.item.text ?? ""), `框里的字：${JSON.stringify(saved.item.text)}`);
+  const [context, crop] = shots.map((f) => drive("inspect", f));
+  console.log("  ", context.split("\n")[0], "\n  ", crop.split("\n")[0]);
+  check(stat(context).teal > 0.5 && stat(context).red > 0, "全貌图是夹具窗口（青色过半）且画了朱红框");
+  check(stat(crop).teal > 0.3 && stat(crop).white > 0.01, "局部图是夹具的白字青底，不是后面的应用");
+
+  // ---- 三：紧接着快速单击按钮，写字后 Esc：整条丢掉，冻结的截图释放，退出拾取 ----
+  await until(() => last("picking")?.on && !last("draft")?.open, "仍在拾取");
+  n = mark();
+  drive("click", BUTTON.x, BUTTON.y);
+  const element = await until(after(n, "draft", (p) => p.open), "单击后出现输入框");
+  console.log("   单击选中", element.kind, JSON.stringify(element.rect));
+  check(element.kind === "element" && element.rect.w < win.w / 2, "单击选中的是按钮，不是整扇窗口（快速点击不沿用上一处的悬停）");
+  check(!!beside(element.composer, element.rect), `输入框挨着所选（${beside(element.composer, element.rect)}）`);
+  drive("type", "不要这条");
+  await until(() => last("say")?.text === "不要这条", "第二条的字");
+  drive("key", "esc");
+  await until(after(n, "picking", (p) => !p.on), "Esc 退出拾取");
+  pass("Esc 退出拾取");
+  await until(after(n, "dropFrozen"), "Esc 释放冻结的截图");
+  pass("Esc 释放了冻结的截图");
+  check(!saves(n).length, "Esc 的那条没有记下");
+
+  // ---- 四：点把手「标注」再开始；选中后什么都不写直接 Esc：什么都不记 ----
+  await restart("点「标注」再开始拾取");
+  check(front(), "点把手开始拾取后前台仍是夹具");
+  n = mark();
+  drive("click", LABEL.x, LABEL.y);
+  await until(after(n, "draft", (p) => p.open), "选中大字");
+  drive("key", "esc");
+  await until(after(n, "picking", (p) => !p.on), "空着 Esc 退出");
+  await until(after(n, "dropFrozen"), "空着 Esc 释放截图");
+  check(!saves(n).length, "空着 Esc 什么都不记");
+
+  // ---- 五：没写字回车不记；长批注：⇧回车换行，长到 8 行为止再滚动，回车记下全部 ----
+  await restart("再开始拾取（长批注）");
+  n = mark();
+  drive("click", BUTTON.x, BUTTON.y);
+  const first = await until(after(n, "draft", (p) => p.open), "长批注的输入框");
+  drive("key", "return");
+  await until(after(n, "nudge", (p) => p.on), "空回车在输入框里提醒");
+  check(!saves(n).length && !since(n, "toast").some((p) => p.text), "没写字回车不记，提醒写在输入框里（不弹提示条）");
+  await sleep(300);
+  screenshot("s5-nudge", grow(union(first.rect, first.composer), 24));
+  const LINES = 12;
+  const text = Array.from({ length: LINES }, (_, i) => `第${i + 1}行要改`);
+  // 每行打完等它进了输入框再换行（人的速度）；换行后输入框长高，等它长完再打下一行
+  for (let i = 0; i < LINES; i++) {
+    drive("type", text[i]);
+    await until(() => last("say")?.text === text.slice(0, i + 1).join("\n"), `第 ${i + 1} 行进了输入框`, 4000);
+    if (i < LINES - 1) drive("key", "shiftreturn", "wait", 150);
+  }
+  await until(() => last("say")?.text === text.join("\n"), "十二行都进了输入框", 10000);
+  pass("⇧回车换行，十二行都进了输入框");
+  await sleep(400);
+  const heights = since(n, "draft").filter((p) => p.open).map((p) => p.composer.h);
+  const top = Math.max(...heights);
+  console.log("   输入框高度", [...new Set(heights)].join(" → "));
+  check(top > first.composer.h, `输入框长高了（${first.composer.h} → ${top}）`);
+  check(top <= first.composer.h + 7 * 20 + 1, `长到 8 行为止（最高 ${top}）`);
+  const tall = last("draft");
+  const vis = last("screens").list[0].visible;
+  check(tall.composer.y >= vis.y && tall.composer.y + tall.composer.h <= vis.y + vis.h, "长高后输入框仍在屏内");
+  check(!!beside(tall.composer, tall.rect), `长高后仍挨着所选（${beside(tall.composer, tall.rect)}）`);
+  screenshot("s5-long", grow(union(tall.rect, tall.composer), 24));
+  drive("key", "return");
+  await until(after(n, "saved", (p) => p.item.say === text.join("\n")), "十二行的批注记下");
+  pass("回车记下十二行");
+
+  // 粘贴图片不在这里验收：⌘V 读的是用户自己的剪贴板（系统粘贴事件带着里面的内容），只在无头测试里验
+
+  // ---- 七：几乎整屏的框：输入框在框里右下角；Esc 放弃 ----
+  n = mark();
+  drive("drag", 24, 70, vis.x + vis.w - 24, vis.y + vis.h - 80);
+  const whole = await until(after(n, "draft", (p) => p.open), "大框的输入框");
+  check(beside(whole.composer, whole.rect) === "inside", `几乎整屏的框：输入框在框里（${JSON.stringify(whole.composer)}）`);
+  drive("key", "esc");
+  await until(after(n, "dropFrozen"), "大框放弃后释放");
+  check(!saves(n).length, "大框 Esc 不记");
+  await until(after(n, "picking", (p) => !p.on), "退出拾取");
+
+  // ---- 文字：没在拾取时点把手上的「文字」，在夹具的大字上横着拖过去，记下的是那行字 ----
+  n = mark();
+  drive("hoverid", "pick");
+  await until(() => drive("ax").includes("DRIVE ax textToggle "), "悬停把手后露出「文字」", 3000);
+  drive("press", "textToggle");
+  await until(after(n, "textOn", (p) => p.on), "文字开关打开");
+  await until(after(n, "picking", (p) => p.on), "点「文字」即开始拾取");
+  pass("没在拾取时点「文字」：开始拾取、文字开关开着");
+  check(front(), "点「文字」后前台仍是夹具");
+  const hint = drive("ax");
+  check(hint.includes("框文字"), "文字模式的手势提示写着「拖动 框文字」");
+  // 和人一样：指针先移到要选的字旁边（这时就在预读这扇窗口的字），再拖
+  drive("move", HEAD.x0, HEAD.y);
+  const warmed = await until(after(n, "layout", (p) => p.lines?.some((l) => /FIXTURE/.test(l.text))), "指针移到夹具上就预读了它的字", 6000);
+  check(warmed.lines.every((l) => l.cuts === l.text.length + 1), "预读的每一行都带逐字分界");
+  await sleep(TEXT_WARM);
+  n = mark();
+  drive("drag", HEAD.x0, HEAD.y, HEAD.x1, HEAD.y);
+  const line = await until(after(n, "draft", (p) => p.open), "拖过大字后出现输入框", 8000);
+  check(!since(n, "busy").length, "字已预读好：松手即出输入框，没有等识别");
+  check(since(n, "selecting").some((p) => p.fragments >= 1), "拖动中就按字高亮");
+  check(line.kind === "text", `拖过大字得到文字批注（${line.kind}）`);
+  check(/FIXTURE/.test(line.text ?? "") && /夹具文字/.test(line.text ?? ""), `读到那行字：${JSON.stringify(line.text)}`);
+  check(!!beside(line.composer, line.rect), `输入框挨着选中的字（${beside(line.composer, line.rect)}）`);
+  drive("type", "文字一");
+  await until(() => last("say")?.text === "文字一", "文字批注的字");
+  drive("key", "return");
+  const textSaved = await until(after(n, "saved", (p) => p.item.kind === "text"), "文字批注记下");
+  check(/夹具文字/.test(textSaved.item.text ?? ""), "记下的文字批注带着原文");
+
+  // ---- 文字：从一行中间拖到下一行中间，只取这一段（按阅读顺序） ----
+  n = mark();
+  const sel = since(0, "layout").filter((p) => p.lines?.some((l) => /BETA/.test(l.text))).at(-1);
+  const L1 = sel?.lines.find((l) => /ALPHA/.test(l.text)) ?? { x: 180, y: 550, w: 380, h: 28 };
+  const L2 = sel?.lines.find((l) => /BETA/.test(l.text)) ?? { x: 180, y: 580, w: 380, h: 28 };
+  drive("drag", L1.x + L1.w * 0.45, L1.y + L1.h / 2, L2.x + L2.w * 0.55, L2.y + L2.h / 2);
+  const span = await until(after(n, "draft", (p) => p.open), "跨行拖动后出现输入框", 8000);
+  const st = span.text ?? "";
+  console.log("   跨行选中", JSON.stringify(st));
+  check(span.kind === "text" && st.includes("\n"), "跨行拖动得到两行文字");
+  check(!st.startsWith("第一行") && !st.trimEnd().endsWith("two"), "从一行中间到另一行中间：不含起点前、终点后的字");
+  check(/BETA/.test(st), "跨行选中包含第二行开头");
+  if (span.fragments) check(span.fragments >= 2, `拖动时高亮分成 ${span.fragments} 段（每行一段，不是一个大框）`);
+  await sleep(300);
+  screenshot("s7-text-span", grow(union(L1, L2), 40));
+  drive("key", "esc");
+  await until(after(n, "picking", (p) => !p.on), "Esc 退出");
+
+  // ---- 文字：拖过没有字的地方：框留着，就地说没读到，给「改成框区域」 ----
+  await restart("再开始拾取（空白处框文字）");
+  n = mark();
+  await pressText();
+  await until(after(n, "textOn", (p) => p.on), "拾取中打开文字开关");
+  drive("drag", EMPTY.x0, EMPTY.y0, EMPTY.x1, EMPTY.y1);
+  const miss = await until(after(n, "miss", (p) => p.on), "没读到字时就地提示", 8000);
+  check(/没有读到文字/.test(miss.text ?? ""), `提示写在框旁：${miss.text}`);
+  check(Math.abs(miss.at.y - EMPTY.y1) < 120 && Math.abs(miss.at.x - EMPTY.x0) < 400, `提示的位置挨着框（${JSON.stringify(miss.at)}）`);
+  check(!since(n, "toast").some((p) => p.text), "没读到字不靠把手旁的提示条");
+  await sleep(300);
+  screenshot("s7-text-miss", grow({ x: EMPTY.x0, y: EMPTY.y0, w: EMPTY.x1 - EMPTY.x0, h: EMPTY.y1 - EMPTY.y0 }, 90));
+  drive("press", "asArea");
+  const asArea = await until(after(n, "draft", (p) => p.open), "改成框区域", 6000);
+  check(asArea.kind === "area", "点「改成框区域」得到区域批注，框还是原来那块");
+
+  // ---- 识字途中按 Esc：退出拾取，之后什么都不冒出来 ----
+  drive("key", "esc");
+  await until(after(n, "picking", (p) => !p.on), "Esc 退出");
+  // 让夹具的字识得慢：拖完松手时字还没读好，框旁写「正在识别」，这时按 Esc
+  drive("click", SLOW.x, SLOW.y);
+  await until(() => lines(`${OUT}/fixture.log`).some((l) => l.startsWith("FIXTURE title") && l.includes("慢识字")), "夹具改成慢识字");
+  await restart("再开始拾取（识字中 Esc）");
+  n = mark();
+  await pressText();
+  await until(after(n, "textOn", (p) => p.on), "文字开关打开");
+  drive("drag", L1.x + 4, L1.y + L1.h / 2, L2.x + L2.w - 4, L2.y + L2.h / 2);
+  const busy = await until(after(n, "busy", (p) => p.on), "识字没好时框旁写着正在识别", 3000);
+  check(Math.abs(busy.at.y - (L2.y + L2.h)) < 120, `「正在识别」写在框旁（${JSON.stringify(busy.at)}）`);
+  check(last("textOn")?.reading === true, "识字中：提示条也写着正在识别");
+  drive("key", "esc");
+  await until(after(n, "picking", (p) => !p.on), "识字中 Esc 退出拾取");
+  const quit = mark();
+  await sleep(3500); // 等过慢识字的那一段，看会不会冒出东西
+  check(!since(quit, "draft").some((p) => p.open) && !since(quit, "miss").some((p) => p.on), "识字中 Esc：之后没有输入框也没有提示冒出来");
+  check(last("textOn")?.reading === false && last("miss")?.on === false, "识字中 Esc：正在识别与框旁的字都收起");
+  drive("click", SLOW.x, SLOW.y);
+  await until(() => lines(`${OUT}/fixture.log`).filter((l) => l.startsWith("FIXTURE title")).at(-1)?.includes("慢识字") === false, "夹具恢复正常识字");
+
+  // ---- 拾取中把「文字」关掉：之后的拖动是框区域 ----
+  await restart("再开始拾取（关掉文字）");
+  n = mark();
+  await pressText();
+  await until(after(n, "textOn", (p) => p.on), "打开文字");
+  await pressText();
+  await until(after(n, "textOn", (p) => !p.on), "关掉文字");
+  drive("drag", L1.x + 4, L1.y + 2, L2.x + L2.w - 4, L2.y + L2.h - 2);
+  const off = await until(after(n, "draft", (p) => p.open), "关掉文字后拖动", 6000);
+  check(off.kind === "area", `关掉文字后拖动是框区域（${off.kind}）`);
+  drive("key", "esc");
+  await until(after(n, "picking", (p) => !p.on), "Esc 退出");
+
+  // ---- 八：审阅下拉：悬停把手展开，点 ⌄，列出这一组；点撤销删掉刚记下的一条 ----
+  n = mark();
+  drive("hoverid", "pick");
+  await until(() => drive("ax").includes("DRIVE ax review "), "悬停把手后展开出 ⌄", 3000).catch((e) => {
+    console.log(drive("ax"));
+    throw e;
+  });
+  const fronts = { 悬停把手: front() };
+  drive("press", "review");
+  await until(after(n, "review", (p) => p.open), "审阅下拉打开");
+  fronts.打开审阅下拉 = front();
+  await sleep(500);
+  const rows = reviewRows();
+  check(rows.length === 3, `审阅下拉列出这一组的 3 条（${rows.length}）`);
+  // 截下拉连同上面的把手：各行的范围往外放
+  const boxes = rows.map((l) => l.split(" ").slice(3, 7).map(Number)).map(([cx, cy, w, h]) => ({ x: cx - w / 2, y: cy - h / 2, w, h }));
+  if (boxes.length) {
+    const r = boxes.reduce(union);
+    screenshot("s8-review", { x: r.x - 30, y: r.y - 130, w: r.w + 60, h: r.h + 200 });
+  }
+  n = mark();
+  drive("press", "undo");
+  const undone = await until(after(n, "deleted"), "撤销删掉一条");
+  pass(`撤销删掉了第 ${undone.n} 条`);
+  await sleep(500);
+  const left = reviewRows();
+  check(left.length === 2, `撤销后审阅下拉剩 2 条（${left.length}）`);
+  fronts.撤销 = front();
+  n = mark();
+  drive("key", "esc");
+  await until(after(n, "review", (p) => !p.open), "Esc 收起审阅下拉");
+  pass("Esc 收起审阅下拉");
+  await sleep(500);
+  fronts.收起后 = front();
+  console.log("   前台是不是夹具", JSON.stringify(fronts));
+  check(fronts.收起后, "收起审阅下拉后前台还是（或回到）夹具");
+
+  // ---- 九：批注 Mark 自己的项目面板：冻结的截图里是面板本身，不是它后面的窗口；记下 Mark 的真实进程号 ----
+  const axBox = (id) => {
+    const l = drive("ax").split("\n").find((x) => x.startsWith(`DRIVE ax ${id} `));
+    if (!l) return null;
+    const [cx, cy, w, h] = l.split(" ").slice(3, 7).map(Number);
+    return { x: cx - w / 2, y: cy - h / 2, w, h };
+  };
+  n = mark();
+  drive("hoverid", "pick");
+  await until(() => drive("ax").includes("DRIVE ax history "), "悬停把手后露出「历史」", 3000);
+  drive("press", "history");
+  const panel = await until(() => axBox("library"), "项目面板打开", 4000);
+  await sleep(600);
+  drive("press", "probe-keep");
+  await until(after(n, "picking", (p) => p.on), "像按快捷键那样开始拾取，面板留着");
+  check(!!axBox("library"), "开始拾取后项目面板还在");
+  n = mark();
+  drive("click", panel.x + panel.w / 2, panel.y + panel.h - 40);
+  const own = await until(after(n, "draft", (p) => p.open), "点面板后出现输入框", 6000);
+  check(own.target === "Mark", `选中的是 Mark 自己的界面（${own.target}）`);
+  drive("type", "面板ok");
+  await until(() => last("say")?.text === "面板ok", "打的字进了输入框");
+  drive("key", "return");
+  const selfSaved = await until(after(n, "saved", (p) => p.item.say === "面板ok" && p.item.shots?.length === 2), "记下并切图", 10000);
+  check(selfSaved.item.intent === "change-software", "记为改 Mark 本身");
+  check(selfSaved.item.target.app.pid > 0, `记下 Mark 的真实进程号（${selfSaved.item.target.app.pid}）`);
+  check(!!selfSaved.item.point || selfSaved.item.target.chain[0].frame.w < panel.w * 0.9, "选中整块面板时另记点下处");
+  drive("key", "esc");
+  await until(after(n, "picking", (p) => !p.on), "Esc 退出拾取");
+  await sleep(600);
+  // 屏上的面板（拾取已退，没有罩子）与冻结的全貌图比：应是同一块
+  const panelWin = selfSaved.item.target.window.frame;
+  screenshot("s9-panel", panelWin);
+  const contextPath = `${selfSaved.path}/${selfSaved.item.shots[0]}`;
+  const same = stat(drive("compare", contextPath, `${OUT}/s9-panel.png`)).diff;
+  check(same < 30, `全貌图里是面板本身，不是它后面的窗口（平均差 ${same}）`);
+  // 截到的是面板后面的东西（可能是用户的窗口）：两张图都不留
+  if (same >= 30) {
+    for (const f of selfSaved.item.shots) fs.rmSync(`${selfSaved.path}/${f}`, { force: true });
+    fs.rmSync(`${OUT}/s9-panel.png`, { force: true });
+  }
+  drive("press", "history");
+
+  // ---- 十：拍改后图。夹具「改过了」（大字换了、窗口挪了 40×30），在面板上点「拍改后图」：
+  // 区域那条的改后图是挪过之后的同一块、字是新的；再把夹具的标题改掉拍一次：每条写明没找到窗口 ----
+  // （不关夹具：关了前台就成了用户的应用，驱动不再发事件）
+  await sleep(400);
+  process.kill(fixture, "SIGUSR1");
+  await until(() => lines(`${OUT}/fixture.log`).some((l) => l === "FIXTURE changed"), "夹具改过了");
+  await sleep(400);
+  const [mx, my] = drive("bounds").split("\n")[0].split(" ").slice(2).map(Number);
+  check(mx === bx + 40 && my === by + 30, `夹具窗口挪了 40×30（${mx - bx}, ${my - by}）`);
+  n = mark();
+  drive("hoverid", "pick");
+  await until(() => drive("ax").includes("DRIVE ax history "), "悬停把手后露出「历史」", 3000);
+  drive("press", "history");
+  await until(() => axBox("reshoot"), "面板上有「拍改后图」", 4000);
+  drive("press", "reshoot");
+  await until(after(n, "toast", (p) => /^改后图/.test(p.text ?? "")), "拍完提示", 20000);
+  const shotsOf = since(n, "reshoot");
+  console.log("   拍改后图", JSON.stringify(shotsOf.map((p) => ({ title: p.title, found: p.found, pixels: p.pixels }))));
+  const areaShot = shotsOf.find((p) => p.dest.endsWith(`${saved.item.n.toString().padStart(3, "0")}-after.png`));
+  check(areaShot?.found === true, "区域那条按标题找回了夹具窗口");
+  const beforePath = `${saved.path}/${saved.item.shots[1]}`;
+  const afterPath = areaShot?.dest ?? "";
+  const [bi, ai] = [drive("inspect", beforePath), drive("inspect", afterPath)];
+  console.log("   改前", bi.split("\n")[0], "\n   改后", ai.split("\n")[0]);
+  const [bw2, bh2] = bi.split(" ").slice(2, 4).map(Number);
+  const [aw2, ah2] = ai.split(" ").slice(2, 4).map(Number);
+  check(bw2 === aw2 && bh2 === ah2, `改后图与改前图一样大（${aw2}×${ah2}）`);
+  check(stat(ai).teal > 0.3 && stat(ai).white > 0.01, "改后图是夹具的白字青底（找回的是夹具窗口那一块）");
+  const changed = stat(drive("compare", beforePath, afterPath)).diff;
+  check(changed > 2, `改后图与改前图不一样（字换了，平均差 ${changed}）`);
+  await sleep(600);
+  const reshootBox = axBox("reshoot");
+  const pair = [axBox(`before-${saved.item.n}`), axBox(`after-${saved.item.n}`)];
+  check(pair.every(Boolean) && Math.abs(pair[0].y - pair[1].y) < 2 && pair[0].x < pair[1].x, "面板里改前改后并排");
+  if (reshootBox) screenshot("s10-panel", grow(axBox("library") ?? reshootBox, 4));
+  // 屏上挪过之后的那一块（关掉面板再截，免得面板挡着）与改后图比：应是同一块
+  drive("key", "esc");
+  await sleep(600);
+  const moved = { x: area.rect.x + 40, y: area.rect.y + 30, w: area.rect.w, h: area.rect.h };
+  screenshot("s10-moved", moved);
+  const sameBlock = stat(drive("compare", afterPath, `${OUT}/s10-moved.png`)).diff;
+  check(sameBlock < 30, `改后图就是挪过之后屏上的那一块（平均差 ${sameBlock}）`);
+  // 标题变了（夹具的「慢识字」开关在标题后加字）再拍：每条写明没找到窗口
+  drive("click", SLOW.x + 40, SLOW.y + 30);
+  await until(() => lines(`${OUT}/fixture.log`).filter((l) => l.startsWith("FIXTURE title")).at(-1)?.includes("慢识字"), "夹具标题变了");
+  n = mark();
+  drive("hoverid", "pick");
+  await until(() => drive("ax").includes("DRIVE ax history "), "悬停把手后露出「历史」", 3000);
+  drive("press", "history");
+  await until(() => axBox("reshoot"), "面板上有「拍改后图」", 4000);
+  drive("press", "reshoot");
+  await until(after(n, "toast", (p) => /^改后图/.test(p.text ?? "")), "拍完提示（标题变了）", 20000);
+  const gone = since(n, "reshoot").filter((p) => p.title === "Mark 验收夹具");
+  check(gone.length > 0 && gone.every((p) => !p.found), `标题变了：${gone.length} 条都找不回窗口`);
+  await sleep(600);
+  check(!!axBox(`after-missing-${saved.item.n}`), "面板里那条写明改后图没拍成");
+  if (axBox(`after-missing-${saved.item.n}`)) screenshot("s10-missing", grow(axBox("library") ?? axBox(`after-missing-${saved.item.n}`), 4));
+  drive("key", "esc");
+  check(keysToFixture() === keys0, "整个过程没有按键漏给夹具");
+} catch (e) {
+  if (e instanceof Aborted) aborted = true;
+  else fail(e instanceof Error ? e.message : String(e));
+} finally {
+  if (probe) probe.kill("SIGTERM");
+  if (fixture) {
+    try {
+      process.kill(fixture, "SIGTERM");
+    } catch {}
+  }
+  await sleep(500);
+}
+if (aborted) {
+  // 中止时截到的过程图可能有用户的画面：一并删掉
+  for (const f of fs.readdirSync(OUT)) if (/^s\d.*\.png$/.test(f)) fs.rmSync(`${OUT}/${f}`);
+  console.log("ABORTED: user input");
+  process.exit(3);
+}
+console.log(failed ? `${failed} 项没通过` : "全部通过", "· 产物在", OUT);
+process.exit(failed ? 1 : 0);

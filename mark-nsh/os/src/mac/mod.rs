@@ -1,0 +1,158 @@
+// [INPUT]: 依赖 ax（界面树读取与选区）、hit（悬停命中与框内元素）、capture（截图）、still（选中即冻结）、ocr（识字）、clipboard（剪贴板图片）、screen（窗口与显示器）、speech（按住说话），
+//          以及 AppKit 的 NSWorkspace、NSApplication、NSPanel。
+// [OUTPUT]: 提供 macOS 版 permissions、open_permission_settings、pointer、hit_test、selected_text、capture、read_text、
+//           clipboard_image、Still / freeze / keep（冻结现场与落盘）、window（拍改后图：找回一扇窗口单独截）、push_key / listen / heard / stop_listening（按住说话，见 speech）、elements_in、reveal、take_keyboard（拾取层面板拿键盘，不激活 Mark）。
+// [POS]: mark-os 的 macOS 实现（14+）。函数签名与 win 模块一致，由 lib.rs 按 cfg 选用。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+
+mod ax;
+mod capture;
+mod clipboard;
+mod hit;
+mod ocr;
+mod screen;
+mod speech;
+mod still;
+#[cfg(test)]
+mod tests;
+
+pub use speech::{heard, push_key, stop_listening};
+pub use still::Still;
+
+use std::path::Path;
+
+use objc2::MainThreadMarker;
+use objc2_app_kit::{NSApplication, NSPanel, NSWindowStyleMask, NSWorkspace};
+use objc2_application_services::{AXIsProcessTrustedWithOptions, kAXTrustedCheckOptionPrompt};
+use objc2_core_foundation::{CFBoolean, CFDictionary, CFString, CFType};
+use objc2_core_graphics::{CGEvent, CGImage, CGRequestScreenCaptureAccess};
+use objc2_foundation::{NSArray, NSString, NSURL};
+
+use crate::types::{Element, PermissionKind, Permissions, Point, Rect, Shot, Size, Target, TextRead};
+use crate::{Error, Result};
+
+/// 只查不弹。第一次调用时顺手在后台预热窗口列表与显示器信息（进程里第一次读要几十毫秒），
+/// 让第一次悬停也不卡。界面启动时通常先查权限。
+pub fn permissions() -> Permissions {
+    static WARM: std::sync::Once = std::sync::Once::new();
+    WARM.call_once(|| {
+        std::thread::spawn(|| {
+            let p = pointer();
+            let _ = screen::display_at(p);
+            let _ = screen::windows_at(p);
+        });
+    });
+    Permissions { accessibility: ax::trusted(), screen: capture::screen_allowed() }
+}
+
+/// 先向系统登记一次授权请求（让 Mark 出现在列表里），再打开对应面板。
+pub fn open_permission_settings(kind: PermissionKind) -> Result<()> {
+    let pane = match kind {
+        PermissionKind::Accessibility => {
+            let key: &CFString = unsafe { kAXTrustedCheckOptionPrompt };
+            let yes: &CFType = CFBoolean::new(true);
+            let options = CFDictionary::<CFString, CFType>::from_slices(&[key], &[yes]);
+            unsafe { AXIsProcessTrustedWithOptions(Some(options.as_ref())) };
+            "Privacy_Accessibility"
+        }
+        PermissionKind::Screen => {
+            CGRequestScreenCaptureAccess();
+            "Privacy_ScreenCapture"
+        }
+    };
+    let link = format!("x-apple.systempreferences:com.apple.preference.security?{pane}");
+    let url = NSURL::URLWithString(&NSString::from_str(&link)).ok_or_else(|| Error::new("系统设置链接无效"))?;
+    if NSWorkspace::sharedWorkspace().openURL(&url) { Ok(()) } else { Err(Error::new("打不开系统设置")) }
+}
+
+pub fn pointer() -> Point {
+    let event = CGEvent::new(None);
+    let p = CGEvent::location(event.as_deref());
+    Point { x: p.x, y: p.y }
+}
+
+pub fn hit_test(p: Point) -> Result<Target> {
+    Ok(hit::hit_test(p))
+}
+
+pub fn selected_text() -> Option<TextRead> {
+    ax::selected_text(pointer())
+}
+
+pub fn capture(rect: Rect, dest: &Path, include_self: bool) -> Result<Shot> {
+    let (image, _) = capture::grab(rect, include_self)?;
+    capture::write_png(&image, dest)?;
+    let pixels = Size { w: CGImage::width(Some(&image)) as f64, h: CGImage::height(Some(&image)) as f64 };
+    Ok(Shot { path: dest.to_string_lossy().into_owned(), pixels })
+}
+
+/// 先读与框重合的原生选区（保留原文和标点），没有再截图识别。
+pub fn read_text(rect: Rect) -> Result<TextRead> {
+    if let Some(selected) = ax::selection_in(rect) {
+        return Ok(selected);
+    }
+    let (image, covered) = capture::grab(rect, false)?;
+    ocr::recognize(&image, covered)
+}
+
+/// 截 rect（不含 Mark）并识字，每行带逐字分界。不看原生选区：要的是屏上字的排布。
+pub fn text_layout(rect: Rect) -> Result<TextRead> {
+    let (image, covered) = capture::grab(rect, false)?;
+    ocr::layout(&image, covered)
+}
+
+pub fn clipboard_image(dest: &Path) -> Result<Option<Shot>> {
+    clipboard::clipboard_image(dest)
+}
+
+pub fn freeze(at: Point, include_self: bool) -> Result<Still> {
+    still::freeze(at, include_self)
+}
+
+pub use still::{covered, pixels, read_png, region, window, write_png};
+
+pub fn elements_in(rect: Rect) -> Vec<Element> {
+    hit::elements_in(rect)
+}
+
+pub fn reveal(path: &Path) -> Result<()> {
+    let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
+    NSWorkspace::sharedWorkspace().activateFileViewerSelectingURLs(&NSArray::from_retained_slice(&[url]));
+    Ok(())
+}
+
+/// 让 Mark 盖在 frame 上的那扇拾取层面板拿到键盘，而 Mark 仍不是前台应用（菜单栏仍是原应用的）。
+/// 拾取层是不激活应用的面板（NonactivatingPanel），只有它自己是键盘窗口时，打字与 Esc 才到得了它。
+/// NSH 给 overlay 设了 becomesKeyOnlyIfNeeded：点在不需要键盘的地方时面板不拿键盘，按键仍归原应用。这里改成要，
+/// 再让它成为键盘窗口。不碰激活：Darwin 27 上 activateIgnoringOtherApps 不生效，也不该从用户手里抢前台。
+/// frame 为全局逻辑点（左上为原点）。只认 Mark 自己的面板。返回它现在是不是键盘窗口。必须在主线程调用。
+pub fn take_keyboard(frame: Rect) -> bool {
+    let Some(mtm) = MainThreadMarker::new() else { return false };
+    let main = objc2_core_graphics::CGDisplayBounds(objc2_core_graphics::CGMainDisplayID());
+    let mut taken = false;
+    for window in NSApplication::sharedApplication(mtm).windows().iter() {
+        let Some(panel) = window.downcast_ref::<NSPanel>() else { continue };
+        let f = panel.frame();
+        // AppKit 的窗口坐标以主屏左下为原点，换成左上为原点再比
+        let top = main.size.height - (f.origin.y + f.size.height);
+        let same = (f.origin.x - frame.x).abs() < 1.0
+            && (top - frame.y).abs() < 1.0
+            && (f.size.width - frame.w).abs() < 1.0
+            && (f.size.height - frame.h).abs() < 1.0;
+        if !same || !panel.isVisible() || !panel.canBecomeKeyWindow() {
+            continue;
+        }
+        if !panel.styleMask().contains(NSWindowStyleMask::NonactivatingPanel) {
+            continue; // 会激活应用的面板不在这里拿键盘
+        }
+        panel.setBecomesKeyOnlyIfNeeded(false);
+        panel.makeKeyAndOrderFront(None);
+        taken = panel.isKeyWindow();
+    }
+    taken
+}
+
+/// 开始听：本机识别，按 langs 的次序找本机能识别的语言。
+pub fn listen(langs: &[String]) -> Result<String> {
+    speech::listen(langs)
+}

@@ -1,0 +1,36 @@
+/**
+ * [INPUT]: 依赖 NSH signal、design 的提示停留时长。
+ * [OUTPUT]: 提供 toast / notify（一句短提示）、library（项目面板开关、正在看的文件夹与要指给人看的那条）和 openLibrary / closeLibrary，
+ *           review / reviewEdit（审阅下拉开关、正在改的那条）与 openReview / closeReview，
+ *           以及两个快捷键 SHORTCUT（开始标注）与 UNDO（撤销）。
+ * [POS]: 几个窗口共用的界面状态。不碰系统层，不做业务判断。
+ * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+ */
+import { signal } from "nsh";
+import { M } from "./design";
+
+// 快捷键：把手的提示、面板的设置行与装配点共用一份
+export const SHORTCUT = "mod+alt+m"; // ⌥⌘M / Ctrl+Alt+M
+export const UNDO = "mod+z"; // ⌘Z / Ctrl+Z
+
+export const toast = signal("");
+let timer: number | undefined;
+export function notify(text: string) {
+  clearTimeout(timer);
+  toast.set(text);
+  timer = setTimeout(() => toast.set(""), M.toast);
+}
+
+// path 为空时看项目列表，否则看那个项目文件夹；focus 为从审阅下拉点进来的那条，文件夹页滚到它并标出
+export const library = signal<{ path?: string; focus?: number } | null>(null);
+export const openLibrary = (path?: string, focus?: number) => library.set({ path, focus });
+export const closeLibrary = () => library.set(null);
+
+// 审阅下拉：把手下方列出当前组的批注。reviewEdit 为正在就地改的那条，改着的时候指针离开也不收
+export const review = signal(false);
+export const reviewEdit = signal<number | null>(null);
+export const openReview = () => review.set(true);
+export function closeReview() {
+  reviewEdit.set(null);
+  review.set(false);
+}

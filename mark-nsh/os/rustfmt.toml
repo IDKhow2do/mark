@@ -1,0 +1,3 @@
+# 内核工作区统一排版：行宽 140，紧凑启发式贴近现有写法；npm run kernel:ci 的 fmt 关按它拦截
+max_width = 140
+use_small_heuristics = "Max"

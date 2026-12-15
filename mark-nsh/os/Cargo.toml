@@ -1,0 +1,64 @@
+# [INPUT]: 依赖 nsh-core（导出给 TSX）、serde（批注文件）、各平台系统绑定。
+# [OUTPUT]: 提供 mark-os crate：os.ts 中 MarkOS 的 Rust 实现。
+# [POS]: mark-nsh 的系统层。nsh.json "rust" 指向本目录，NSH 把它链进应用进程。
+# [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+[package]
+name = "mark-os"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# 独立工作区：NSH 生成的宿主按路径引用本 crate，不并入上级工作区。
+[workspace]
+
+[features]
+default = ["nsh"]
+# 关掉它只剩纯 Rust 接口，供 cargo test、探针和 Windows 交叉检查。
+nsh = ["dep:nsh-core"]
+
+[dependencies]
+nsh-core = { version = "0.9.0", optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6.2"
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "libc", "NSApplication", "NSPanel", "NSPasteboard", "NSResponder", "NSRunningApplication", "NSWindow", "NSWorkspace"] }
+objc2-application-services = { version = "0.3.2", default-features = false, features = ["std", "libc", "AXUIElement", "AXError", "AXValue", "HIServices", "objc2-core-graphics"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFArray", "CFString", "CFDictionary", "CFNumber", "CFURL", "CFCGTypes", "CFData"] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGWindow", "CGDirectDisplay", "CGDisplayConfiguration", "CGEvent", "CGEventTypes", "CGImage", "CGContext", "CGBitmapContext", "CGColorSpace", "CGRemoteOperation", "CGError", "CGGeometry", "CGWindowLevel"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSData", "NSEnumerator", "NSString", "NSURL", "NSError", "NSDictionary", "NSValue", "NSGeometry", "NSRange", "NSBundle"] }
+objc2-image-io = { version = "0.3.2", default-features = false, features = ["std", "CGImageDestination", "CGImageSource", "objc2-core-graphics"] }
+objc2-screen-capture-kit = { version = "0.3.2", default-features = false, features = ["std", "SCShareableContent", "SCScreenshotManager", "SCStream", "block2", "libc", "objc2-core-foundation", "objc2-core-graphics"] }
+objc2-vision = { version = "0.3.2", default-features = false, features = ["std", "VNRequest", "VNRecognizeTextRequest", "VNRequestHandler", "VNObservation", "VNTypes", "objc2-core-foundation", "objc2-core-graphics"] }
+
+# 只给测试画合成文字用。
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-core-text = { version = "0.3.2", default-features = false, features = ["std", "CTFont", "CTLine", "CTStringAttributes", "objc2-core-graphics"] }
+
+[target.'cfg(windows)'.dependencies]
+png = "0.18"
+windows = { version = "0.101", features = [
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Com",
+    "Win32_System_Threading",
+    "Win32_System_WinRT",
+    "Win32_UI_Accessibility",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+    "Foundation",
+    "Foundation_Collections",
+    "Globalization",
+    "Graphics_Imaging",
+    "Media_Ocr",
+    "Security_Cryptography",
+    "Storage_Streams",
+] }

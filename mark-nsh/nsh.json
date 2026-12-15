@@ -1,0 +1,23 @@
+{
+  "name": "Mark",
+  "id": "dev.stem.mark",
+  "version": "0.4.0",
+  "build": 6,
+  "application": { "quitMode": "explicit" },
+  "schemes": ["mark"],
+  "macos": {
+    "activationPolicy": "accessory",
+    "infoPlist": {
+      "NSScreenCaptureUsageDescription": "框选文字时仅在本机识别。确认批注时，把局部图与整屏概览存进本机的项目文件夹。",
+      "NSMicrophoneUsageDescription": "拾取中按住 ⌃ 说话时听你说的批注，松开即停；声音不保存。",
+      "NSSpeechRecognitionUsageDescription": "按住 ⌃ 说的话只在这台 Mac 上识别成文字，声音不出这台电脑。"
+    }
+  },
+  "rust": "os",
+  "capabilities": {
+    "application": true,
+    "clipboard": true,
+    "windows": { "kinds": ["normal", "popup", "overlay"], "overlay": true },
+    "fs": { "read": ["${homeDir}/Mark"] }
+  }
+}

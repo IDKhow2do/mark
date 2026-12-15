@@ -1,0 +1,471 @@
+/**
+ * [INPUT]: 依赖 projects 的项目与批注读写、after 的拍改后图、pick 的 start、prompt 的 describe、dock 的把手位置与屏幕、
+ *           geometry 的 beside、ui 的面板状态、system 的权限查询、self 的部件登记、design 的组件，NSH Window / Scroll / Input。
+ * [OUTPUT]: 提供 LibraryWindow（项目面板窗口）、escapeLibrary（Esc 先退编辑，再关面板）与 pasteIntoFolder
+ *           （文件夹页里直接粘贴：一张图自成一条）。
+ * [POS]: 项目即文件夹的界面：列表页新建、进入，悬停的行与当前组的行露出复制提示词、在访达中显示（复制以前的组不动当前组）；文件夹页改名、打开文件夹、复制提示词、拍改后图、改 / 删 / 继续添加批注，
+ *        拍过改后图的条目改前改后并排（没拍成的写原因），
+ *        每条右边可复制原话、在访达里选中这一条的文件，
+ *        编辑批注时粘贴图片挂到这条（缩略图可去掉）。从审阅下拉点进来时滚到那一条并用淡朱红标出。
+ *        拾取中面板不接指针、失焦不收，供批注 Mark 自己。
+ * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+ */
+import { effect, Image, keymap, Scroll, signal, Text, View } from "nsh";
+import { Input } from "nsh/base";
+import { Window } from "nsh/desktop";
+import { Badge, Button, C, enter, F, Label, material, Notice, paper, R, S, Separator, SP, T, ToolButton, Z } from "./design";
+import { dock, openOf, screens } from "./dock";
+import { beside, screenAt, center } from "./geometry";
+import { reshootAndShow } from "./after";
+import type { After, Item, Point, Project } from "./os";
+import { picking, start } from "./pick";
+import {
+  attachPaste,
+  choose,
+  copyPrompt,
+  copySay,
+  createProject,
+  current,
+  editSay,
+  findProject,
+  itemsOf,
+  pasteImageItem,
+  projects,
+  removeItem,
+  removeShot,
+  renameProject,
+  reveal,
+  revealItem,
+} from "./projects";
+import { describe } from "./prompt";
+import { Origin, part } from "./self";
+import { os } from "./system";
+import { closeLibrary, library, notify, openLibrary, SHORTCUT, UNDO } from "./ui";
+
+export const PANEL = { w: 360, h: 480 };
+// 正在改的东西：项目名，或某条批注的文字；Esc 先退出这里
+const editing = signal<{ kind: "name" } | { kind: "say"; n: number } | null>(null);
+const draftText = signal("");
+const armed = signal<number | null>(null); // 再按一次即删除的那条
+
+export function escapeLibrary(): boolean {
+  if (editing()) {
+    editing.set(null);
+    return true;
+  }
+  if (!library()) return false;
+  closeLibrary();
+  return true;
+}
+
+// 文件夹页里什么都没选时粘贴：一张图自成一条批注。输入框里的粘贴由输入框自己处理
+export function pasteIntoFolder() {
+  const path = library()?.path;
+  if (!path || editing() || picking()) return;
+  void pasteImageItem(path).then((item) => notify(item ? `第 ${item.n} 条：粘贴的图片` : "剪贴板里没有图片"));
+}
+
+const when = (iso: string) => {
+  const d = new Date(iso);
+  return isNaN(d.getTime())
+    ? ""
+    : `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ` +
+        `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+};
+const home = (path: string) => path.replace(/^\/Users\/[^/]+/, "~").replace(/^[A-Z]:\\Users\\[^\\]+/i, "~");
+
+function Permissions() {
+  const ref = part("Permissions", "权限提示");
+  const allowed = os().permissions();
+  const missing = [
+    !allowed.accessibility && { kind: "accessibility" as const, label: "辅助功能未开：选不到元素" },
+    !allowed.screen && { kind: "screen" as const, label: "屏幕录制未开：不能截图和识字" },
+  ].filter(Boolean) as { kind: "accessibility" | "screen"; label: string }[];
+  return (
+    <View ref={ref} style={{ gap: 6 }}>
+      {missing.map((m) => (
+        <Notice id={"permit-" + m.kind} label={m.label} action="去设置" onPress={() => os().openPermissionSettings(m.kind)} />
+      ))}
+    </View>
+  );
+}
+
+// 一行一个项目：点行进去。悬停的行与当前组的行在右边露出「复制提示词」「在访达中显示」，代替箭头
+function ProjectRow(p: { project: Project }) {
+  const ref = part("ProjectRow", "项目行");
+  const here = () => p.project.path === current();
+  const hover = signal(false);
+  const name = p.project.name;
+  return (
+    <View
+      ref={ref}
+      testID={"project-" + name}
+      role="button"
+      accessibilityLabel={name}
+      onPress={() => openLibrary(p.project.path)}
+      onMouseEnter={() => hover.set(true)}
+      onMouseLeave={() => hover.set(false)}
+      style={{ flexDirection: "row", alignItems: "center", gap: 10, height: 48, paddingHorizontal: 10, borderRadius: R.button, cursor: "pointer" }}
+      hoverStyle={{ backgroundColor: C.hover }}
+    >
+      <ToolButton id={"open-" + p.project.name} name={here() ? "folderOpen" : "folder"} label="" action={() => openLibrary(p.project.path)} color={here() ? C.mark : C.meta} />
+      <View style={{ flex: 1, gap: 2 }}>
+        <Label weight={T.medium} color={C.strong}>
+          {p.project.name}
+        </Label>
+        <Label size={T.caption} color={C.meta}>
+          {`${p.project.items} 条 · ${when(p.project.updatedAt)}${here() ? " · 当前" : ""}`}
+        </Label>
+      </View>
+      {hover() || here() ? (
+        <View style={{ flexDirection: "row", gap: 2 }}>
+          <ToolButton id={"copyPrompt-" + name} name="copy" label="复制提示词" tip action={() => void copyPrompt(p.project.path)} size={26} color={C.meta} />
+          <ToolButton id={"reveal-" + name} name="folderOpen" label="在访达中显示" tip action={() => reveal(p.project.path)} size={26} color={C.meta} />
+        </View>
+      ) : (
+        <ToolButton id={"enter-" + name} name="next" label="" action={() => openLibrary(p.project.path)} size={22} color={C.faint} />
+      )}
+    </View>
+  );
+}
+
+function ProjectsPage() {
+  return (
+    <>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <View style={{ flex: 1, gap: 2 }}>
+          <Label size={T.base} weight={T.semibold} color={C.strong}>
+            项目
+          </Label>
+          <Label size={T.caption} color={C.meta}>
+            {home(os().root())}
+          </Label>
+        </View>
+        <ToolButton
+          id="newProject"
+          name="plus"
+          label="新建项目"
+          action={() => {
+            const made = createProject();
+            if (made) {
+              openLibrary(made.path);
+              draftText.set(made.name);
+              editing.set({ kind: "name" });
+            }
+          }}
+        />
+      </View>
+      <Permissions />
+      <Separator />
+      <Scroll style={{ flex: 1 }}>
+        {projects().map((project) => (
+          <ProjectRow project={project} />
+        ))}
+        {!projects().length ? (
+          <View style={{ paddingVertical: 48, alignItems: "center", gap: 6 }}>
+            <Label color={C.sub}>还没有项目</Label>
+            <Label size={T.caption} color={C.meta}>
+              直接点把手开始批注，会自动建一个
+            </Label>
+          </View>
+        ) : null}
+      </Scroll>
+      <Settings />
+    </>
+  );
+}
+
+// 设置：快捷键与撤销，一行小字（面板宽 360，写短才不被截断）
+function Settings() {
+  const ref = part("Settings", "设置与快捷键");
+  return (
+    <View ref={ref} testID="settings" style={{ gap: SP.s4, paddingTop: SP.s4 }}>
+      <Separator />
+      <Label size={T.caption} color={C.meta}>
+        {`开始标注 ${keymap.label(SHORTCUT)} · 撤销 ${keymap.label(UNDO)}`}
+      </Label>
+    </View>
+  );
+}
+
+// 粘贴进来的图：小缩略图，右上角一个 × 去掉
+const pasted = (item: Item) => item.shots.filter((s) => /-paste(-\d+)?\.png$/.test(s));
+function Thumbs(p: { path: string; item: Item }) {
+  const ref = part("Thumbs", "粘贴的图");
+  return (
+    <View ref={ref} style={{ flexDirection: "row", gap: 6, paddingTop: 2 }}>
+      {pasted(p.item).map((shot) => (
+        <View testID={"shot-" + shot} style={{ width: 56, height: 38 }}>
+          <Image src={"file://" + p.path + "/" + shot} style={{ width: 56, height: 38, borderRadius: R.xs, borderWidth: 1, borderColor: C.line, backgroundColor: C.band }} />
+          <View
+            testID={"unshot-" + shot}
+            onPress={() => removeShot(p.path, p.item, shot)}
+            style={{ position: "absolute", right: -5, top: -5, width: Z.badge, height: Z.badge, borderRadius: R.pill, backgroundColor: C.paper, borderWidth: 1, borderColor: C.lineStrong, alignItems: "center", justifyContent: "center", cursor: "pointer" }}
+            hoverStyle={{ borderColor: C.mark }}
+          >
+            <Text style={{ fontFamily: F.ui, color: C.sub, fontSize: T.meta - 1, lineHeight: T.caption }}>×</Text>
+          </View>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+// 改前改后并排：同一块，同样的像素密度；没拍成时写原因
+const PAIR_H = 96;
+function BeforeAfter(p: { path: string; item: Item; after: After }) {
+  const ref = part("BeforeAfter", "改前改后");
+  const n = p.item.n;
+  if (!p.after.shot)
+    return (
+      <View ref={ref} testID={"after-missing-" + n}>
+        <Label size={T.caption} color={C.danger}>
+          {"改后图没拍成：" + (p.after.missing ?? "原因不明")}
+        </Label>
+      </View>
+    );
+  const pic = (id: string, label: string, shot: string) => (
+    <View testID={id} style={{ flex: 1, gap: 2 }}>
+      <Label size={T.caption} color={C.meta}>
+        {label}
+      </Label>
+      <Image
+        src={"file://" + p.path + "/" + shot}
+        style={{ height: PAIR_H, objectFit: "contain", borderRadius: R.xs, borderWidth: 1, borderColor: C.line, backgroundColor: C.band }}
+      />
+    </View>
+  );
+  return (
+    <View ref={ref} style={{ flexDirection: "row", gap: 6, paddingTop: 2 }}>
+      {p.after.before ? pic("before-" + n, "改前", p.after.before) : null}
+      {pic("after-" + n, "改后", p.after.shot)}
+    </View>
+  );
+}
+
+function ItemRow(p: { path: string; item: Item; reveal?: (y: number) => void }) {
+  const ref = part("ItemRow", "批注行");
+  const n = p.item.n;
+  const focused = () => library()?.focus === n;
+  const editingThis = () => {
+    const e = editing();
+    return e?.kind === "say" && e.n === n;
+  };
+  const commit = () => {
+    editSay(p.path, n, draftText());
+    editing.set(null);
+  };
+  return (
+    <View
+      ref={ref}
+      testID={"item-" + n}
+      onLayout={(e) => focused() && p.reveal?.(e.bounds.origin.y)}
+      style={{ flexDirection: "row", gap: 10, paddingVertical: 10, paddingHorizontal: 6, borderRadius: R.button, backgroundColor: focused() ? C.onFill : C.transparent }}
+    >
+      <Badge n={n} size={20} />
+      <View style={{ flex: 1, gap: 4 }}>
+        {editingThis() ? (
+          <Input
+            testID={"say-" + n}
+            autoFocus
+            value={draftText()}
+            onChange={(e) => draftText.set(e.value)}
+            onSubmit={commit}
+            onBlur={commit}
+            onPaste={(e) => {
+              // 粘贴图片：存进 shots/ 并挂到这条；文字照常插入
+              if (e.files.some((f) => f.type.startsWith("image/")))
+                void attachPaste(p.path, n).then((ok) => ok && notify("已附上图片"));
+            }}
+            style={{ fontFamily: F.ui, fontSize: T.sm, color: C.ink, height: 26, caretColor: C.mark, borderBottomWidth: 1, borderColor: C.mark }}
+          />
+        ) : (
+          <View
+            testID={"text-" + n}
+            onPress={() => {
+              draftText.set(p.item.say);
+              editing.set({ kind: "say", n });
+            }}
+            style={{ cursor: "text" }}
+          >
+            <Text style={{ fontFamily: F.ui, fontSize: T.sm, color: p.item.say ? C.ink : C.faint, numberOfLines: 3, lineHeight: 19 }}>
+              {p.item.say || "（没写批注，点这里补一句）"}
+            </Text>
+          </View>
+        )}
+        <Label size={T.caption} color={C.meta}>
+          {describe(p.item)}
+        </Label>
+        {pasted(p.item).length ? <Thumbs path={p.path} item={p.item} /> : null}
+        {p.item.after ? <BeforeAfter path={p.path} item={p.item} after={p.item.after} /> : null}
+      </View>
+      {armed() === n ? (
+        <View testID={"delete-" + n} onPress={() => (removeItem(p.path, n), armed.set(null))} style={{ cursor: "pointer", justifyContent: "center", paddingHorizontal: 6 }}>
+          <Label size={T.caption} color={C.danger} weight={T.semibold}>
+            删除？
+          </Label>
+        </View>
+      ) : (
+        <>
+          <ToolButton id={"copy-" + n} name="copy" label="复制这条" tip action={() => void copySay(p.item)} size={24} color={C.meta} />
+          <ToolButton id={"locate-" + n} name="folderOpen" label="在访达中显示" tip action={() => revealItem(p.path, n)} size={24} color={C.meta} />
+          <ToolButton id={"delete-" + n} name="trash" label="删除这条" tip action={() => armed.set(n)} size={24} color={C.meta} />
+        </>
+      )}
+    </View>
+  );
+}
+
+function FolderPage(p: { project: Project }) {
+  const actions = part("FolderPage.actions", "打开文件夹与复制提示词");
+  const more = part("FolderPage.addMore", "继续添加");
+  const path = () => p.project.path;
+  // 从审阅下拉点进来的那一条：排好版后滚到它。不给 Scroll 挂 ref（挂了之后改字中粘贴会丢焦点），改用 contentOffset
+  const focusY = signal(0);
+  const scrollToFocus = (y: number) => focusY.set(Math.max(0, y - SP.s8));
+  const rename = () => {
+    const renamed = renameProject(path(), draftText());
+    editing.set(null);
+    if (renamed) openLibrary(renamed.path);
+  };
+  return (
+    <>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+        <ToolButton id="back" name="back" label="所有项目" action={() => (editing.set(null), openLibrary())} />
+        {editing()?.kind === "name" ? (
+          <Input
+            testID="name"
+            autoFocus
+            selectTextOnFocus
+            value={draftText()}
+            onChange={(e) => draftText.set(e.value)}
+            onSubmit={rename}
+            style={{ flex: 1, fontFamily: F.ui, fontSize: T.base, fontWeight: T.semibold, color: C.strong, height: 28, caretColor: C.mark }}
+          />
+        ) : (
+          <View style={{ flex: 1 }}>
+            <Label id="projectName" size={T.base} weight={T.semibold} color={C.strong}>
+              {p.project.name}
+            </Label>
+          </View>
+        )}
+        <ToolButton
+          id="rename"
+          name={editing()?.kind === "name" ? "check" : "rename"}
+          label={editing()?.kind === "name" ? "保存名称" : "改名"}
+          action={() => {
+            if (editing()?.kind === "name") rename();
+            else {
+              draftText.set(p.project.name);
+              editing.set({ kind: "name" });
+            }
+          }}
+        />
+      </View>
+      <Label size={T.caption} color={C.meta}>
+        {home(path())}
+      </Label>
+      <Permissions />
+      <View ref={actions} style={{ flexDirection: "row", gap: 8 }}>
+        <Button id="reveal" label="打开文件夹" icon="folderOpen" action={() => reveal(path())} />
+        <Button id="copyPrompt" label="复制提示词" icon="copy" primary action={() => void copyPrompt(path())} />
+        <Button id="reshoot" label="拍改后图" icon="image" action={() => void reshootAndShow(path())} />
+      </View>
+      <Separator />
+      <Scroll contentOffset={{ y: focusY() }} style={{ flex: 1 }}>
+        {itemsOf(path()).map((item) => (
+          <ItemRow path={path()} item={item} reveal={scrollToFocus} />
+        ))}
+        {!p.project.items ? (
+          <View style={{ paddingVertical: 40, alignItems: "center" }}>
+            <Label size={T.caption} color={C.meta}>
+              还没有批注
+            </Label>
+          </View>
+        ) : null}
+      </Scroll>
+      <View
+        ref={more}
+        testID="addMore"
+        role="button"
+        accessibilityLabel="继续添加"
+        onPress={() => {
+          choose(path());
+          void start();
+        }}
+        style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, height: 32, borderRadius: R.button, cursor: "pointer" }}
+        hoverStyle={{ backgroundColor: C.hover }}
+      >
+        <Text style={{ fontFamily: F.ui, fontSize: T.sm, color: C.mark }}>＋</Text>
+        <Label color={C.ink}>继续添加批注</Label>
+      </View>
+    </>
+  );
+}
+
+export function LibraryPanel() {
+  const ref = part("LibraryPanel", "项目面板");
+  const page = () => {
+    const path = library()?.path;
+    return path ? findProject(path) : null;
+  };
+  const motion = enter(4);
+  return (
+    <View
+      ref={ref}
+      testID="library"
+      macos={material.macos}
+      windows={material.windows}
+      style={{ ...paper(R.card, S.dialog), ...motion, width: PANEL.w, height: PANEL.h, padding: 14, gap: 10 }}
+    >
+      {page() ? <FolderPage project={page()!} /> : <ProjectsPage />}
+    </View>
+  );
+}
+
+// 面板贴着把手：先右后左、再下后上；窗口四周多留 SHADE 给阴影
+const SHADE = 24;
+export function libraryAt(): Point {
+  const anchor = openOf(dock()); // 贴着展开后的把手摆，免得压住展开的按钮
+  return beside(anchor, PANEL, screenAt(screens(), center(anchor)).visible);
+}
+
+export function LibraryWindow() {
+  effect(() => {
+    if (!library()) return;
+    const at = libraryAt();
+    Window.get("library")?.setBounds({ origin: { x: at.x - SHADE, y: at.y - SHADE } });
+  });
+  const at = libraryAt();
+  return (
+    <Window
+      id="library"
+      kind="popup"
+      title="Mark 项目"
+      frame="none"
+      transparent
+      shadow={false}
+      level="aboveDock"
+      workspaces="all"
+      pointerEvents={picking() ? "none" : "box-none"}
+      open={!!library()}
+      onOpenChange={(e) => {
+        if (!e.open) closeLibrary();
+      }}
+      closeOnBlur={false}
+      onFocusChange={(e) => {
+        // 失焦即收起；拾取中拾取层拿走焦点时不收，面板留着供批注
+        if (!e.focused && !picking()) closeLibrary();
+      }}
+      closeOnEscape={false}
+      defaultPosition={{ x: at.x - SHADE, y: at.y - SHADE }}
+      defaultSize={{ width: PANEL.w + 2 * SHADE, height: PANEL.h + 2 * SHADE }}
+    >
+      <Origin.Provider value={() => ({ x: libraryAt().x - SHADE, y: libraryAt().y - SHADE })}>
+        <View style={{ flex: 1, padding: SHADE, pointerEvents: "box-none" }}>
+          <LibraryPanel />
+        </View>
+      </Origin.Provider>
+    </Window>
+  );
+}

@@ -1,0 +1,47 @@
+# os · Mark 的系统层（Rust crate mark-os）
+[上一级](../CLAUDE.md)
+
+实现 ../os.ts 的 MarkOS / MarkOSAsync。macOS 与 Windows 各一份，函数签名相同，由 lib.rs 按 cfg 选用。
+
+- Cargo.toml 包 mark-os，独立 workspace。特性 nsh（默认开）引入 nsh-core 并导出 JS 模块；关掉后是纯 Rust 库。
+- rustfmt.toml 与 kernel/ 相同：行宽 140。
+- src/lib.rs 门面：Error、Result、平台分派、PNG 目标路径校验、source_dir（开发版的 Mark 源码目录）、freeze / keep_frozen / drop_frozen（选中即冻结、确认写图、放弃释放）、render_overview（概览图）、reshoot（改后图）、elements_in、text_layout（屏上文字排布，每行带逐字分界）、take_keyboard、按住说话 push_key / listen / heard / stop_listening，以及 NSH 模块 MarkOS（含 ownPid、listenAsync、stopListeningAsync）（同步函数 + `*Async` 后台版本；takeKeyboardAsync 经 run_on_main_thread 在主线程上做）。
+- src/frozen.rs 跨平台的冻结暂存（至多 4 份，按编号 hold / take / forget）、全局 pt → 图上像素、缩到长边、Image 与画布：细朱红框（外侧白边）、点下处的圈、箭头与点阵编号牌（牌放框外左上方，放不下换边，牌与牌不相压）、两图差多少 scene_diff，切图与盒式缩小。带单元测试。
+- src/shots.rs 交给 Agent 的图怎么出：keep（确认时写窗口底图 window-<k>.png，有底图就比画面变了没有；窗口变了、没底图或 force_context 才写这条的全貌图；给了路径才写细节图，长边 ≤ 1024）、render（底图上画各条的框与编号成 overview-<k>.png，1× 逻辑点、长边 ≤ 1568）、reshoot（按包名与标题找回窗口，改前那一块跟着窗口挪（moved），按改前图的像素密度写 NNN-after.png）。取像素交给平台模块。
+- src/types.rs 与 os.ts 一一对应的数据类型（Line 可带逐字分界 cuts；App.named 把通用宿主的进程名换成包的显示名或窗口标题，原名留在 process）（serde camelCase，nsh 特性下派生 JsObject / PropEnum），含 Element 的 component / source 与 Intent，Keep / Kept / Overview / OverviewMark / OverviewRef（Item.overview 记它画在第几张概览上）、PushKey / Heard（按住说话）、MoveTo 与 Item / Draft 的 targets（⇧ 单击合成的几个元素）、move_to（⌘ 拖动挪到哪），Keep.marks（全貌图画法与概览一致），Rect 几何辅助；Item 的 after（改后图：shot、before、missing）与 Reshoot（拍改后图的入参）。
+- src/fs.rs 纯 Rust 项目文件夹：根目录设置（默认 ~/Mark；migrate 把旧的 ~/Documents/Mark 搬过来，同卷改名、跨卷复制核对后删旧的）、项目、编号、原子写 item JSON 与 mark.md（顶部列应用与 bundle、各张概览图；每条按原话、可搜文字（至多 300 字）、标识（角色、名字、标识、DOM id 与 class；合成的一条逐个列 3a、3b…）、挪动（把 X 挪到 Y，松手处的窗口内 pt）、位置、图排，不写进程号、显示器、全局坐标与时间；改 Mark 本身的批注单列一节，带组件、文件:行与源码目录）、删掉一扇窗口的最后一条时连同它的底图与概览图、安全名字。带单元测试；每条拍过改后图时另写一行「改后」（图与对照的改前图，或没拍成的原因），改后图路径同样只能在项目里。
+- src/mac/mod.rs macOS 平台函数：权限、指针、读屏、框内元素、截图、冻结与切图、识字、剪贴板、按住说话（speech）、在访达显示、take_keyboard（找到盖在给定范围上的 Mark 拾取层面板，becomesKeyOnlyIfNeeded 改为否并 makeKey，不激活应用）。
+- src/mac/still.rs 选中即冻结：Still 存原分辨率整屏（window 另把找回的一扇窗口包成 Still）；covered / pixels、region（CoreGraphics 切一块并缩到给定像素，得 RGBA）、write_png / read_png（ImageIO）。写哪几张图归 shots。
+- src/mac/screen.rs CG 窗口列表（按层级排前后：桌面小组件赢不了盖在上面的应用窗口，通知横幅在最前）、显示器（2 s 缓存）、应用信息（10 s 缓存）、Chromium 判定。
+- src/mac/ax.rs Accessibility 读取：一次 IPC 取 11 个属性、子元素、选区，按 pid 打开 Chromium/Electron 网页树。
+- src/mac/hit.rs hitTest：跳过 Mark 的窗口与整屏透明层（Dock、弹横幅时的通知中心），节点缓存、6 ms 预算的深度搜索、链上溯到窗口、慢应用熔断（只在 AX 超时 0.1 s 时；慢而不超时的应用照样给元素）。elements_in：框中心下那扇窗里完整落在框内的元素，广度优先，至多 20 个、限时 150 ms。
+- src/mac/capture.rs ScreenCaptureKit 单帧截图 whole（整块屏，默认排除 Mark 进程，includeSelf 只排除全屏拾取层）、window（按包名与标题找第 0 层的窗口，单独截、不带阴影）、grab 裁切、ImageIO 原子写 PNG。
+- src/mac/speech.rs 按住说话：push_key 读 ⌃ 是否单独按着（CoreGraphics 事件源状态，不要授权）；listen 要语音识别与麦克风授权（没定时弹系统框），AVAudioEngine 收音、SFSpeechRecognizer 只在本机识别（zh-CN，本机不支持换 en-US），heard 给边说边出的字与响度，stop_listening 等最终结果。类按名字从运行时取，不另加绑定 crate。
+- src/mac/ocr.rs Vision 识字（中简、中繁、英），行框换回全局 pt；layout 另问每个字的框，得出单调的逐字分界 cuts（拿不准的按两边均分）。
+- src/mac/clipboard.rs NSPasteboard 的 PNG / TIFF / 文件 URL → PNG。
+- src/mac/tests.rs 无授权也能跑的 macOS 测试；缺授权的用例打印原因后跳过。含冻结后切图：全貌带朱红框、局部为原分辨率、用过即释放；假窗口列表验证前后次序。
+- src/win/mod.rs Windows 平台函数、显示器枚举、物理像素与逻辑点换算；take_keyboard 交给 NSH，elements_in 暂为空；push_key 认 Ctrl，听写未做（listen 明确报错）。只经 cargo check；拍改后图未做（window 明确报错）。
+- src/win/uia.rs UI Automation：CacheRequest + ElementFromPointBuildCache + ControlViewWalker，短超时；被 Mark 盖住时沿 Z 序找下面的窗口再往下找元素；TextPattern 选区。
+- src/win/shot.rs BitBlt 截图（WDA_EXCLUDEFROMCAPTURE 暂时排除 Mark 窗口，includeSelf 只排除全屏拾取层）、冻结整屏与 covered / pixels / region / write_png / read_png（像素运算走 frozen，png crate 编解码）、Windows.Media.Ocr、剪贴板图片。
+- examples/probe.rs 人工探针：hit / watch / bench / selection / read / capture / clip，结果打印为 JSON。
+
+依赖方向：lib → types、fs、frozen、shots、platform（mac 或 win）。shots → frozen、platform。mac/win 只依赖 types、frozen 和 lib 的 Error。fs 与 frozen 不碰平台 API（frozen 只暂存平台的 Still）。
+
+## NSH ↔ Rust（NSH 0.9.0）
+
+- ../nsh.json 写 `"rust": "os"`。`nsh check` 先 cargo check 这个 crate，再跑 tsc；`nsh test` 跑它的 cargo test。
+- crate 根的 `#[native_module("mark-os")]` 函数登记 `MarkOS`。`#[module]` 把 impl 里的 snake_case 函数导出为 camelCase。
+- TS 端 `import { MarkOS } from "mark-os"`，声明生成在 ../.nsh/types/mark-os.d.ts。../os.native.ts 把它核对成 os.ts 的接口。
+- 同步 fn 在 JS 调用内执行。`async fn` 返回 Promise，内部用 `blocking` 把活放到 tokio 阻塞线程池。
+- `Err` 抛出（或 reject）Display 文本。末尾的 Option 参数在 TS 里是可选参数。Option 字段缺席时不出现在对象里。
+
+## 界面怎么调（丝滑）
+
+- pointer() 是一次 CGEvent 读取，约 0.001 ms，可每帧调。
+- hitTest 用 osAsync.hitTest，同一时刻只留一个在途请求；新指针位置等上一个返回再发。实测 p50 约 1–2 ms，p95 6–16 ms，首个应用首次约 60–160 ms。
+- capture、freeze、keepFrozen、elementsIn、readText、clipboardImage、selectedText 一律用 osAsync，不要在界面线程同步调。首次 OCR 要准备 Vision 模型，可能要几十秒。
+- 截图在选中那一刻 freeze（不是确认后 capture）：之后输入框出现、焦点与前台变化都不影响画面。确认 keepFrozen，放弃 dropFrozen。
+- takeKeyboard 只有后台版本：AppKit 的窗口操作必须在主线程，NSH 的引擎线程不是主线程。
+- hitTest 跳过 Mark 自己的全部窗口，给出下面的他人界面；Mark 的界面由界面层的组件树（self.ts）解析。
+
+[PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
