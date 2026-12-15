@@ -7,11 +7,13 @@
  *           工具条三区、条上只有颜色小点；二级菜单点 ⌄ 开收、换菜单、Esc 先收菜单、点画面收起照常画；各工具记各自的样式（下次截图还在）与最近颜色，导出带上（Storage "mock.render"）；
  *           新样式都画得出、都进导出；工具键 R A P T N M E 与打字时让键、提示写键；橡皮擦点哪擦哪、拖过去一串只算一步；截图并钉住选好就钉；
  *           批注这张图（按钮与 ⌘↩）：输入框锚在选区下方、带截下的图，不写字记作「见图」，位置与标识照单击选中的控件，图存成 shots/001-crop.png，
- *           记下后截图收起、角标出现；输入框里 Esc 不留空条；写了字照写。
+ *           记下后截图收起、角标出现；输入框里 Esc 不留空条；写了字照写；
+ *           自选颜色：「自选」开取色器（从现在的颜色开始），认不得的值标红不收，回车用上并记进最近用过、存进 Storage "mark.snip.colors"（重开还在，坏值丢掉），导出是这个色，Esc 先收取色器再收菜单。
  * [POS]: 截图与钉图的端到端回归。钉图的缩放、透明度与拖动的算术在 pin.test.ts；真窗口里的截图、复制与钉图在 probes 的验收跑。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 import { expect, open, test, type App } from "nsh/test";
+import { DEFAULT_STYLES } from "./snip";
 
 const SURFACE = "snip-surface";
 const BUY = { x: 900, y: 524, w: 120, h: 32 }; // 「立即购买」，全局 pt（屏幕原点 0,0）
@@ -548,4 +550,56 @@ test("批注这张图：写了字照写；⌘↩ 也行，键在设置里能改�
   await app.waitUntil(() => saves(app).length > 0);
   expect(saves(app)[0]!.say).toBe("这块颜色太淡");
   expect(saves(app)[0]!.area).toEqual({ x: 300, y: 300, w: 200, h: 100 });
+});
+
+test("自选颜色：菜单里的「自选」开取色器，从现在的颜色开始；认不得的值标红不收；回车用上、记进最近用过、存下来；导出就是这个色；Esc 一层层退", async () => {
+  const app = await mark();
+  await ready(app);
+  await app.press("snip-shape-more");
+  await app.waitFor("snip-menu");
+  expect(app.shows("snip-custom")).toBe(true);
+  expect(app.shows("snip-picker")).toBe(false);
+  await app.press("snip-custom");
+  await app.waitFor("snip-picker");
+  for (const id of ["snip-sv", "snip-hue", "snip-picked", "snip-hex"]) expect(app.shows(id)).toBe(true);
+  expect(app.accessibility("snip-custom")?.checked).toBe("true");
+  // 从这个工具现在的颜色开始
+  expect(app.accessibility("snip-picked")?.name).toBe(DEFAULT_STYLES.shape.color);
+  // 认不得：标红，取色器不收
+  await app.type("snip-hex", "zz");
+  await app.submit("snip-hex");
+  await app.waitUntil(() => (app.accessibility("snip-hex")?.name ?? "").includes("认不得"));
+  expect(app.shows("snip-picker")).toBe(true);
+  // 认得：用上并收起，记进最近用过
+  await app.clear("snip-hex");
+  await app.type("snip-hex", "#3A7BD5");
+  await app.submit("snip-hex");
+  await app.waitUntil(() => !app.shows("snip-picker"));
+  expect(app.shows("snip-menu")).toBe(true);
+  expect(app.accessibility("snip-recent-0")?.checked).toBe("true");
+  await app.waitUntil(() => (app.storage()["mark.snip.colors"] ?? "").includes("#3a7bd5"));
+  // Esc 一层层退：取色器 → 菜单 → 截图
+  await app.press("snip-custom");
+  await app.waitFor("snip-picker");
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("snip-picker"));
+  expect(app.shows("snip-menu")).toBe(true);
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("snip-menu"));
+  expect(app.shows(SURFACE)).toBe(true);
+  // 导出就是这个色
+  await sweep(app, { x: 250, y: 250 }, { x: 400, y: 350 });
+  await app.keyboard.press("enter");
+  await app.waitUntil(() => ops(app, "copyPng").length === 1);
+  expect(rendered(app)[0]).toMatchObject({ tool: "shape", color: "#3a7bd5" });
+});
+
+test("自选颜色存下来：重开 Mark 后最近用过里还有", async () => {
+  const app = await mark({ "mark.snip.colors": JSON.stringify({ recent: ["#3a7bd5", "nope", "#ABC"] }) });
+  await ready(app);
+  await app.press("snip-pen-more");
+  await app.waitFor("snip-menu");
+  await app.waitFor("snip-recent-1");
+  expect(app.accessibility("snip-recent-0")?.name).toBe("最近 1");
+  expect(app.shows("snip-recent-2")).toBe(false); // 坏值丢掉，三位的展开
 });

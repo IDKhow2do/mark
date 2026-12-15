@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // [INPUT]: 依赖 Node（child_process、fs）、swiftc、nsh 0.9.0（打包 ../Probe.tsx）、同目录的 Fixture.swift 与 drive.swift。
-// [OUTPUT]: node proof/run.mjs [--no-build] [--watchdog | --snip]：在本机真实屏幕上按用户的用法走一遍 Mark 的拾取，让夹具「改过了」拍改后图对照，
+// [OUTPUT]: node proof/run.mjs [--no-build] [--watchdog | --snip | --picker]：在本机真实屏幕上按用户的用法走一遍 Mark 的拾取，让夹具「改过了」拍改后图对照，
 //           再走 ⇧ 单击合成一条、⌘ 拖动挪到这里、按住 ⌃ 说话、拖把手（收起、换边一跳、三处磁吸、角上落成细条，连拍逐帧），
 //           最后验看门狗：界面线程停摆时拾取层 3 秒内收起、键鼠回到夹具；主线程卡住时进程退出、拾取层消失（--watchdog 只跑这两步）；--snip 只验截图与钉图（复制会换掉剪贴板，故不进整套；跑完删掉截下的整块屏）。逐条打印 PASS / FAIL，有 FAIL 以 1 退出；
 //           产物（过程截图 sN-*.png、拖把手的连拍 s14-*-NN.png、日志、批注里的图）都在 /tmp/mark-proof。连拍只画夹具与验收用的 Mark 的窗口。
@@ -22,7 +22,9 @@ const FIX = `${OUT}/Fixture.app`;
 const PROBE = process.env.MARK_PROBE ?? `${OUT}/out/MarkProbe.app/Contents/MacOS/MarkProbe`; // 可换成别的验收包（比如修之前的）
 const build = !process.argv.includes("--no-build");
 const watchdogOnly = process.argv.includes("--watchdog"); // 只验看门狗（十五、十六），十几秒跑完
-const snipOnly = process.argv.includes("--snip"); // 只验截图与钉图（十八）：会换掉剪贴板里的东西，所以不进整套
+const pickerOnly = process.argv.includes("--picker"); // 只开截图、开形状的菜单与自选取色器、拍下来就 Esc 退：不复制，不碰剪贴板
+const snipOnly = pickerOnly || process.argv.includes("--snip"); // 只验截图与钉图（十八）：会换掉剪贴板里的东西，所以不进整套
+const PICKER_DONE = Symbol("picker done");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failed = 0;
 let aborted = false;
@@ -756,6 +758,25 @@ try {
     check(!!menuBox && menuBox.y >= bar.y + bar.h, `二级菜单浮在工具条下方（${JSON.stringify(menuBox)}）`);
     const both = { x: Math.min(bar.x, menuBox.x) - 16, y: bar.y - 12, w: Math.max(bar.x + bar.w, menuBox.x + menuBox.w) - Math.min(bar.x, menuBox.x) + 32, h: menuBox.y + menuBox.h - bar.y + 24 };
     drive("frames", both.x, both.y, both.w, both.h, 1, `${OUT}/s23-menu`);
+    if (pickerOnly) {
+      // 自选颜色：点「自选」开取色器，拍下工具条与菜单；Esc 一层层退（取色器、菜单、截图），不复制
+      drive("press", "snip-custom");
+      await sleep(600);
+      const tall = axOf("snip-menu");
+      check(!!axOf("snip-picker") && !!tall && tall.h > menuBox.h, `取色器开在菜单里（菜单 ${menuBox && Math.round(menuBox.h)} → ${tall && Math.round(tall.h)}pt 高）`);
+      const pick = { x: Math.min(bar.x, tall.x) - 16, y: Math.min(bar.y, tall.y) - 12, w: Math.max(bar.x + bar.w, tall.x + tall.w) - Math.min(bar.x, tall.x) + 32 };
+      pick.h = Math.max(bar.y + bar.h, tall.y + tall.h) - pick.y + 12;
+      drive("frames", pick.x, pick.y, pick.w, pick.h, 1, `${OUT}/s24-picker`);
+      drive("key", "esc");
+      await sleep(300);
+      check(!axOf("snip-picker") && !!axOf("snip-menu"), "Esc 先收取色器，菜单还在");
+      drive("key", "esc");
+      await sleep(300);
+      drive("key", "esc");
+      await until(() => !last("snip")?.on, "再按两次 Esc 退出截图", 3000);
+      check(front(), "前台仍是夹具");
+      throw PICKER_DONE;
+    }
     drive("press", "snip-kind-ellipse");
     drive("press", "snip-color-6");
     drive("drag", R.x + 40, R.y + 40, R.x + 260, R.y + 150);
@@ -963,7 +984,8 @@ try {
   await until(() => !titled().includes("慢识字"), "夹具标题改回来");
   }
 } catch (e) {
-  if (e instanceof Aborted) aborted = true;
+  if (e === PICKER_DONE) pass("取色器这一段跑完");
+  else if (e instanceof Aborted) aborted = true;
   else fail(e instanceof Error ? e.message : String(e));
 } finally {
   if (dragging) {

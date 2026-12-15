@@ -3,6 +3,7 @@
  * [OUTPUT]: 提供 Tool / Kind / KINDS / Size / Style / Shape（截图标注：形状、箭头、画笔、文字、编号、打码六个工具，每个工具几种样式）、
  *           arrowHead（箭头的三角）、curveControl（弯箭头的控制点）、shapeBox（形状的外框）、badgeText（编号写什么：数字或字母）、hitShape（橡皮擦点中了哪一笔）、
  *           drawShapes（把形状画进任意 2D 上下文：屏上的 Canvas、工具条里的样式小样与导出的 OffscreenCanvas 共用一套画法）、
+ *           Hsv / parseHex / hexOf / hsvOf（自选颜色：读人写的十六进制，与色相、饱和、明度互换），
  *           renderPng（选区的原图加标注画成 PNG 字节，原分辨率）与 useRenderer（换掉导出，预览与测试用：无头测试里没有离屏画布）。
  * [POS]: 截图的画法。标注一直是矢量（形状列表），只在导出时才画成像素；屏上看到的与导出的是同一个函数画的。
  *        坐标都是全局 pt：屏上的画布与导出各自按原点平移。打码用系统层写好的缩小底图（Snap.blur）：马赛克逐格取一点放大成块，模糊整块放大画回。
@@ -309,6 +310,28 @@ function hits(s: Shape, p: Point): boolean {
 export function hitShape(shapes: Shape[], p: Point): number {
   for (let i = shapes.length - 1; i >= 0; i--) if (hits(shapes[i]!, p)) return i;
   return -1;
+}
+
+// ---- 自选颜色：人写的十六进制（# 可省，三位展开）与 HSV（h 0–360，s、v 0–1）互换；标注里一律存小写 #rrggbb ----
+export type Hsv = { h: number; s: number; v: number };
+export function parseHex(text: string): string | null {
+  const m = text.trim().replace(/^#/, "").toLowerCase();
+  if (/^[0-9a-f]{3}$/.test(m)) return "#" + [...m].map((c) => c + c).join("");
+  return /^[0-9a-f]{6}$/.test(m) ? "#" + m : null;
+}
+export function hexOf(c: Hsv): string {
+  const f = (n: number) => {
+    const k = (n + c.h / 60) % 6;
+    return c.v - c.v * c.s * Math.max(0, Math.min(k, 4 - k, 1));
+  };
+  return "#" + [f(5), f(3), f(1)].map((x) => Math.round(x * 255).toString(16).padStart(2, "0")).join("");
+}
+export function hsvOf(hex: string): Hsv {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as [number, number, number];
+  const max = Math.max(r, g, b),
+    d = max - Math.min(r, g, b);
+  const h = !d ? 0 : max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return { h: h * 60, s: max ? d / max : 0, v: max };
 }
 
 // ---- 导出：选区的原图加标注，按原分辨率画成 PNG（截下的屏每 pt 几个像素，导出就是几倍） ----

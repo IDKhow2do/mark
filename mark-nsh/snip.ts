@@ -15,11 +15,11 @@
  *        标注与选区都是全局 pt。截图前先退出拾取；截下的画面不含 Mark 自己（把手、钉住的图）。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
-import { computed, signal } from "nsh";
+import { computed, signal, Storage } from "nsh";
 import { INK } from "./design";
 import { screens } from "./dock";
 import { clamp, contains, screenAt, type Screen } from "./geometry";
-import { hitShape, KINDS, renderPng, shapeBox, type Shape, type Style, type Tool } from "./ink";
+import { hexOf, hitShape, hsvOf, KINDS, parseHex, renderPng, shapeBox, type Hsv, type Shape, type Style, type Tool } from "./ink";
 import type { Point, Rect, Snap, Target } from "./os";
 import { annotateShot, picking, stop } from "./pick";
 import { addPin, pinPath } from "./pin";
@@ -57,10 +57,34 @@ export const DEFAULT_STYLES: Record<Tool, Style> = {
   mosaic: { kind: "mosaic", color: INK.colors[0]!, size: 1, fill: false },
 };
 export const styles = signal<Record<Tool, Style>>(DEFAULT_STYLES);
-// 最近用过的颜色（新的在前），所有工具共用
+// 最近用过的颜色（新的在前，至多 INK.recent 个，不重复），所有工具共用；存在 Storage 里，下次打开 Mark 还在
 export const recent = signal<string[]>([]);
+const COLORS_KEY = "mark.snip.colors";
+let colorsLoaded = false;
+async function loadColors() {
+  if (colorsLoaded) return;
+  colorsLoaded = true;
+  const raw = await Storage.getItem(COLORS_KEY).catch(() => null);
+  try {
+    const kept = (JSON.parse(raw ?? "{}") as { recent?: unknown }).recent;
+    if (!Array.isArray(kept)) return;
+    const ok = kept.map((c) => (typeof c === "string" ? parseHex(c) : null)).filter((c): c is string => !!c);
+    recent.set([...new Set([...recent(), ...ok])].slice(0, INK.recent));
+  } catch {
+    // 坏了就当没有
+  }
+}
+// 记进最近用过：放到最前，去掉重复的，超出的丢掉
+export const remembered = (list: string[], c: string) => [c, ...list.filter((x) => x !== c)].slice(0, INK.recent);
+function remember(c: string) {
+  recent.set(remembered(recent(), c));
+  void Storage.setItem(COLORS_KEY, JSON.stringify({ recent: recent() })).catch(() => undefined);
+}
 // 开着二级菜单的工具；Esc 先关它
 export const menu = signal<Tool | null>(null);
+// 自选颜色：开着取色器时是现在选的色相、饱和与明度（拖动时这个工具的颜色跟着变，实时看得到）；收起时才记进最近用过
+export const picker = signal<Hsv | null>(null);
+let pickedFrom = "";
 export const busy = signal(false);
 export const dragging = signal(false);
 // 另存为窗口关了（取消）：截图层要回键盘
@@ -129,7 +153,7 @@ function reset() {
   drawing.set(null);
   typing.set(null);
   tool.set(null);
-  menu.set(null);
+  closeMenu();
   busy.set(false);
   dragging.set(false);
   drag = null;
@@ -139,6 +163,7 @@ function reset() {
 export async function startSnip(options: { pin?: boolean } = {}) {
   if (session()) return;
   if (picking()) stop();
+  void loadColors();
   if (!os().permissions().screen) {
     notify("截图要先开「屏幕录制」授权");
     os().openPermissionSettings("screen");
@@ -233,7 +258,7 @@ const inScreen = (p: Point): Point => ({ x: clamp(p.x, frame().x, frame().x + fr
 
 export function snipDown(p: Point) {
   if (!session() || busy()) return;
-  menu.set(null); // 点到画面上：二级菜单收起，这一下照常画
+  closeMenu(); // 点到画面上：二级菜单收起，这一下照常画
   if (typing()) return commitText(); // 点别处：先收下打的字
   moved = false;
   const r = sel();
@@ -335,20 +360,55 @@ export function nudge(dx: number, dy: number) {
 // 点工具：拿起它，再点一次放下；橡皮擦也是
 export function pickTool(t: Pick) {
   commitText();
-  menu.set(null);
+  closeMenu();
   tool.set(tool() === t ? null : t);
 }
 // 点工具旁的 ⌄：拿起这个工具并开它的二级菜单，再点一次收起
 export function toggleMenu(t: Tool) {
   commitText();
   tool.set(t);
-  menu.set(menu() === t ? null : t);
+  closeMenu(menu() === t ? null : t);
+}
+// 收起（或换）二级菜单：开着的取色器先收起，记下选的颜色
+function closeMenu(next: Tool | null = null) {
+  if (picker()) closePicker();
+  menu.set(next);
+}
+// 点「自选」：开取色器（从这个工具现在的颜色开始），再点一次收起
+export function togglePicker() {
+  const t = menu();
+  if (!t) return;
+  if (picker()) return closePicker();
+  pickedFrom = styles()[t].color;
+  picker.set(hsvOf(parseHex(pickedFrom) ?? pickedFrom));
+}
+// 拖色块或色相条：这个工具的颜色跟着变（不记进最近用过，拖一下记一串没有用）
+export function pickHsv(c: Hsv) {
+  const t = menu();
+  if (!t || !picker()) return;
+  picker.set(c);
+  styles.set({ ...styles(), [t]: { ...styles()[t], color: hexOf(c) } });
+}
+// 在十六进制框里回车：认得就用上并收起取色器，认不得返回 false（框里标红，接着改）
+export function pickHex(text: string): boolean {
+  const hex = parseHex(text);
+  if (!hex || !menu() || !picker()) return false;
+  pickHsv(hsvOf(hex));
+  closePicker();
+  return true;
+}
+// 收起取色器：颜色换过就记进最近用过（下次点一下就是它）
+export function closePicker() {
+  const t = menu();
+  picker.set(null);
+  if (t && styles()[t].color !== pickedFrom) remember(styles()[t].color);
 }
 // 改一个工具的样式；换了颜色记进最近用过
 export function setStyle(t: Tool, patch: Partial<Style>) {
   if (patch.kind && !(KINDS[t] as readonly string[]).includes(patch.kind)) return;
+  if (patch.color) picker.set(null); // 点了一个色块：取色器让位给它
   styles.set({ ...styles(), [t]: { ...styles()[t], ...patch } });
-  if (patch.color) recent.set([patch.color, ...recent().filter((c) => c !== patch.color)].slice(0, INK.recent));
+  if (patch.color) remember(patch.color);
 }
 // 当前工具的样式（文字输入框跟着它）
 export const styleOf = (t: Tool) => styles()[t];
@@ -377,7 +437,8 @@ export function redoInk() {
 // Esc：先收起二级菜单，再放弃正在打的字，最后放弃这次截图
 export function snipEscape(): boolean {
   if (!session()) return false;
-  if (menu()) menu.set(null);
+  if (picker()) closePicker();
+  else if (menu()) menu.set(null);
   else if (typing()) typing.set(null);
   else closeSnip();
   return true;

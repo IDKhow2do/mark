@@ -1,5 +1,5 @@
 /**
- * [INPUT]: 依赖 snip 的截图状态与动作（工具、各工具的样式、最近颜色、二级菜单）、ink 的 drawShapes、KINDS 与 badgeText、prefs 的 keyLabel（提示里写现在的工具键与批注键）、
+ * [INPUT]: 依赖 snip 的截图状态与动作（工具、各工具的样式、最近颜色、二级菜单、自选颜色的取色器）、ColorPicker 的取色器、ink 的 drawShapes 与 hexOf、KINDS 与 badgeText、prefs 的 keyLabel（提示里写现在的工具键与批注键）、
  *           design 的颜色、INK、状态与组件（ToolButton、Icon、Separator、Tip、paper、enter、springy、STATE）、geometry 的 clamp / toLocal，
  *           system 的 takeKeyboard，NSH 的 Canvas、Image、Input、Text、View、effect、untracked 与 nsh/desktop 的 Window。
  * [OUTPUT]: 提供 SnipWindow（截图层：盖住指针所在那块屏的一扇窗）、SnipLayer（单屏内容，预览直接铺用）、BAR（工具条的大小）、barAt（工具条放哪）。
@@ -16,7 +16,8 @@ import { Input } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { C, enter, F, Icon, INK, M, paper, R, Separator, SP, springy, STATE, T, Tip, ToolButton, Z, type Glyph } from "./design";
 import { clamp, toLocal, type Screen } from "./geometry";
-import { badgeText, drawShapes, KINDS, type Kind, type Shape, type Size, type Tool } from "./ink";
+import { ColorPicker, PICKER_H } from "./ColorPicker";
+import { badgeText, drawShapes, hexOf, KINDS, type Kind, type Shape, type Size, type Tool } from "./ink";
 import { keyLabel } from "./prefs";
 import type { Point, Rect } from "./os";
 import {
@@ -33,6 +34,7 @@ import {
   hoverRect,
   keyTick,
   menu,
+  picker,
   pickTool,
   recent,
   pixelSize,
@@ -47,6 +49,7 @@ import {
   snipUp,
   styles,
   toggleMenu,
+  togglePicker,
   tool,
   typing,
   undoInk,
@@ -333,7 +336,7 @@ function Toolbar(p: { at: Point }) {
 
 // ============================================================================
 //  二级菜单：Mark 自己画的一块纸，从工具条那一侧浮出（与其他浮层同一个弹簧）。
-//  一行样式（形状另有实心），一行粗细，两行颜色（十二色），最近用过的颜色一行；点了就换，菜单不收，点画面或 Esc 收起
+//  一行样式（形状另有实心），一行粗细，两行颜色（十二色），一行最近用过的颜色加「自选」（点开取色器，见 ColorPicker）；点了就换，菜单不收，点画面或 Esc 收起
 // ============================================================================
 const SWATCH = 22;
 const MENU = { pad: SP.s12, row: BUTTON, gap: SP.s8 };
@@ -344,9 +347,9 @@ const colorRows = (t: Tool) => t !== "mosaic";
 function menuHeight(t: Tool): number {
   const st = styles()[t];
   const kinds = KINDS[t].length > 1;
-  const rows = [kinds ? MENU.row : 0, sizeRow(t, st.kind) ? SWATCH : 0, colorRows(t) ? 2 * SWATCH + SP.s4 : 0, colorRows(t) && recent().length ? Z.tip / 2 + SP.s4 + SWATCH : 0].filter(
-    (h) => h > 0,
-  );
+  // 第三段：最近用过（有才写标题）加「自选」一行；开着取色器时再接上它
+  const custom = colorRows(t) ? (recent().length ? Z.tip / 2 + SP.s4 : 0) + SWATCH + (picker() ? SP.s8 + PICKER_H : 0) : 0;
+  const rows = [kinds ? MENU.row : 0, sizeRow(t, st.kind) ? SWATCH : 0, colorRows(t) ? 2 * SWATCH + SP.s4 : 0, custom].filter((h) => h > 0);
   // 行与行之间一道发丝线，上下各留 gap
   return 2 * MENU.pad + rows.reduce((a, b) => a + b, 0) + (rows.length - 1) * (2 * MENU.gap + 1) + 2;
 }
@@ -473,16 +476,44 @@ function Menu(p: { t: Tool; at: Pop }) {
           <Row h={SWATCH}>{INK.colors.slice(6).map((c, i) => swatch(c, `snip-color-${i + 6}`, `颜色 ${i + 7}`))}</Row>
         </View>
       ) : null}
-      {colorRows(t) && recent().length ? (
+      {colorRows(t) ? (
         <>
           {line()}
           <View style={{ gap: SP.s4 }}>
-            <Text style={{ fontFamily: F.ui, fontSize: T.meta, color: C.meta, height: Z.tip / 2 }}>最近用过</Text>
-            <Row h={SWATCH}>{recent().map((c, i) => swatch(c, `snip-recent-${i}`, `最近 ${i + 1}`))}</Row>
+            {recent().length ? <Text style={{ fontFamily: F.ui, fontSize: T.meta, color: C.meta, height: Z.tip / 2 }}>最近用过</Text> : null}
+            <Row h={SWATCH}>
+              {recent().map((c, i) => swatch(c, `snip-recent-${i}`, `最近 ${i + 1}`))}
+              <View style={{ flex: 1 }} />
+              <Option id="snip-custom" label={picker() ? "收起自选颜色" : "自选颜色"} on={!!picker()} onPress={togglePicker}>
+                <HueRing />
+              </Option>
+            </Row>
           </View>
+          {picker() ? <ColorPicker w={MENU_W - 2 * MENU.pad - 2} /> : null}
         </>
       ) : null}
     </View>
+  );
+}
+
+// 「自选」的样子：一圈色相环，一眼看出是任意颜色
+const HUE_STEPS = 12;
+function HueRing() {
+  const d = SWATCH - 8;
+  return (
+    <Canvas
+      style={{ width: d, height: d, pointerEvents: "none" }}
+      draw={(cx) => {
+        cx.lineWidth = 3;
+        for (let i = 0; i < HUE_STEPS; i++) {
+          const a = (i / HUE_STEPS) * 2 * Math.PI - Math.PI / 2;
+          cx.beginPath();
+          cx.arc(d / 2, d / 2, d / 2 - 1.5, a, a + (2 * Math.PI) / HUE_STEPS + 0.02);
+          cx.strokeStyle = hexOf({ h: (i / HUE_STEPS) * 360, s: 0.85, v: 0.95 });
+          cx.stroke();
+        }
+      }}
+    />
   );
 }
 
@@ -554,6 +585,7 @@ export function SnipLayer(p: { screen: Screen }) {
   const hole = () => sel() ?? hoverRect();
   // 子树只在出现与消失时重建：冻结的画面换了才换图，打字时输入框不重建（不然每打一个字丢一次焦点）
   const frozen = computed(() => session()?.snap?.image ?? null);
+  const picking = computed(() => !!picker());
   const typingAt = computed(() => typing()?.at ?? null);
   // 标注的摘要：无头测试读不到画布里画了什么，读这句
   const summary = () => shapes().map(describeShape).join(" ");
@@ -605,7 +637,7 @@ export function SnipLayer(p: { screen: Screen }) {
       {hole() ? <Chip id="snip-size" text={pixelSize()} at={chipAt(local(hole()!), local(s.visible))} /> : null}
       {typingAt() ? <TextBox at={local({ ...typingAt()!, w: 0, h: 0 })} /> : null}
       {sel() && !dragging() ? <Toolbar at={barAt(local(sel()!), local(s.visible))} /> : null}
-      {sel() && !dragging() && menu() ? popMenu(menu()!) : null}
+      {sel() && !dragging() && menu() ? (picking(), popMenu(menu()!)) : null}
       {sel() && !dragging() && !menu() && tipOn() ? (
         <BarTip bar={barAt(local(sel()!), local(s.visible))} r={local(sel()!)} visible={local(s.visible)} text={tipOn()!} />
       ) : null}

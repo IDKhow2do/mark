@@ -119,7 +119,9 @@ export const INK = {
   text: [14, 18, 24, 32],
   badge: [10, 13, 16, 20],
   cells: [6, 9, 13, 18],
-  recent: 6,
+  recent: 5,
+  // 自选颜色的取色器：色块（饱和 × 明度）高、色相条高、拖动处的圈
+  picker: { square: 96, hue: 12, ring: 10 },
   marker: 4,
   markerAlpha: 0.4,
   dim: alpha(C.strong, 0.45),
