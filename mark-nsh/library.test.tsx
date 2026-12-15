@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 nsh/test、Preview.tsx（替身预置「官网改版」三条、「设置页」一条）。
- * [OUTPUT]: 验证项目即文件夹：新建、改名、打开文件夹、复制提示词的内容、每条的复制与在访达中显示、改 / 删批注、粘贴图片挂到批注、继续添加、
+ * [OUTPUT]: 验证项目即文件夹：右上角关闭（文件夹页与列表页）、新建、改名、打开文件夹、复制提示词的内容、每条的复制与在访达中显示、改 / 删批注、粘贴图片挂到批注、继续添加、
  *           复制即交出去（当前组合上，下一条进新组）、列表行上的复制与在访达中显示、旧根目录搬到 ~/Mark、
  *           Esc 先退编辑再关面板；原先在把手下拉里的入口：把手的「历史」打开当前组，「交出去」复制提示词并亮对勾，
  *           「新建组」建一个空组；权限与设置在面板里。
@@ -244,4 +244,21 @@ test("设置在面板里：快捷键写在列表页底部", async () => {
   const app = await library();
   await app.waitFor("settings");
   expect(app.texts().some((t) => t.includes("开始标注 ⌥⌘M") && t.includes("⌘Z"))).toBe(true);
+});
+
+test("面板右上角有关闭：文件夹页与列表页都有，点了面板收起", async () => {
+  // 文件夹页（把手的「历史」先打开当前组）
+  const app = await open("./Preview.tsx", { platform: "macos" });
+  await app.waitFor("handle");
+  await app.wait(200);
+  await handle(app, "history");
+  await app.waitFor("library");
+  await app.waitFor("closeLibrary");
+  await app.press("closeLibrary");
+  await app.waitUntil(() => !app.shows("library"));
+  // 列表页
+  const list = await library();
+  await list.waitFor("closeLibrary");
+  await list.press("closeLibrary");
+  await list.waitUntil(() => !list.shows("library"));
 });

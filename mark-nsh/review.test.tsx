@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 nsh/test、Preview.tsx（替身系统层，无头 1920×1080 一块屏，从空白开始）。
- * [OUTPUT]: 验证把手上的审阅下拉：打开、新的在上、种类与目标、缩略图、空组一行字、悬停出改字与删除（点两次确认）、
+ * [OUTPUT]: 验证把手上的审阅下拉：打开、右上角关闭、新的在上、种类与目标、缩略图、空组一行字、悬停出改字与删除（点两次确认）、
  *           点一行打开面板的文件夹页并指到那一条、长组只露 6 行可滚、底部打开文件夹页、
  *           Esc（先退改字再收）、点别处、指针离开把手与下拉才收（在两者之间来回不收，改字时不收）、贴底时放到把手上方。
  * [POS]: 审阅下拉的端到端回归。把手本身在 handle.test.tsx，面板在 library.test.tsx。
@@ -223,4 +223,12 @@ test("把手贴近屏幕底部：下拉放到把手上方，下沿贴着把手",
     list = global(app, "review", "review-panel");
   expect(list.y + list.h).toBeLessThan(now.y);
   expect(now.y - (list.y + list.h)).toBeLessThan(12);
+});
+
+test("审阅下拉右上角有关闭：点了收起", async () => {
+  const app = await open("./Preview.tsx", { platform: "macos" });
+  await app.waitFor("handle");
+  await openReview(app);
+  await app.press("review-close");
+  await app.waitUntil(() => !app.shows("review-panel"));
 });

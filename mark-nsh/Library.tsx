@@ -6,7 +6,7 @@
  * [POS]: 项目即文件夹的界面：列表页新建、进入、换批注文件夹（点路径或「更改…」，云盘里先提醒，原来有组时问搬不搬；见 root.ts），悬停的行与当前组的行露出复制提示词、在访达中显示（复制以前的组不动当前组）；文件夹页改名、打开文件夹、复制提示词、拍改后图、改 / 删 / 继续添加批注，
  *        拍过改后图的条目改前改后并排（没拍成的写原因），
  *        每条右边可复制原话、在访达里选中这一条的文件，
- *        编辑批注时粘贴图片挂到这条，光标处插入「[图片 #k]」；粘贴的图是一排方形缩略图（Attachments：#k、悬停出 ×、可撤销、点开看大图）。底部一行写快捷键，齿轮打开设置窗口。从审阅下拉点进来时滚到那一条并用淡朱红标出。
+ *        编辑批注时粘贴图片挂到这条，光标处插入「[图片 #k]」；粘贴的图是一排方形缩略图（Attachments：#k、悬停出 ×、可撤销、点开看大图）。底部一行写快捷键，齿轮打开设置窗口。列表页与文件夹页右上角都有关闭（×，同 Esc）。从审阅下拉点进来时滚到那一条并用淡朱红标出。
  *        拾取中面板不接指针、失焦不收，供批注 Mark 自己。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
@@ -155,6 +155,7 @@ function ProjectsPage() {
             }
           }}
         />
+        <CloseButton />
       </View>
       {rootAsk() ? <RootAskBox /> : null}
       <Permissions />
@@ -175,6 +176,11 @@ function ProjectsPage() {
       <Settings />
     </>
   );
+}
+
+// 右上角的关闭：点面板外面或按 Esc 也能关，但不是人人知道
+function CloseButton() {
+  return <ToolButton id="closeLibrary" name="close" label="关闭 Esc" tip action={() => (editing.set(null), closeLibrary())} color={C.meta} />;
 }
 
 // 批注文件夹在哪：路径（主目录缩成 ~）点了就能换；旁边是在访达中显示与更改…
@@ -427,6 +433,7 @@ function FolderPage(p: { project: Project }) {
             }
           }}
         />
+        <CloseButton />
       </View>
       <Label size={T.caption} color={C.meta}>
         {tilde(path())}

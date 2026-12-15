@@ -4,7 +4,7 @@
  *           self 的部件登记，design 的纸面、状态按钮与变量，NSH Window / Scroll / Input / createMotion。
  * [OUTPUT]: 提供 ReviewWindow（审阅下拉窗口）、ReviewPanel（下拉本身，预览直接铺用）、reviewBox（下拉的全局位置与大小）
  *           与 escapeReview（Esc 先退改字，再收下拉）。
- * [POS]: 把手上的「审阅」：不开整个面板，在把手下方（贴底时上方）列出当前组的批注，新的在上。
+ * [POS]: 把手上的「审阅」：不开整个面板，在把手下方（贴底时上方）列出当前组的批注，新的在上；右上角有设置与关闭（×，同 Esc）。
  *        悬停一行出改字与删除（删除点两次确认，同面板）；点一行打开面板的文件夹页并指到那一条，点缩略图看大图。
  *        改字时粘贴图片挂到这条并在光标处插入「[图片 #k]」（整块删）。行高固定，不在行里列一排缩略图。
  *        数据与改动全走 projects.ts，不加系统接口。指针在把手与下拉之间算一处，都离开才收；Esc、点别处也收。
@@ -234,6 +234,7 @@ export function ReviewPanel() {
         >
           {hasUpdate() ? <Dot id="review-settings-dot" corner /> : null}
         </ToolButton>
+        <ToolButton id="review-close" name="close" label="关闭 Esc" tip action={closeReview} size={REVIEW.head} color={C.meta} />
       </View>
       <View style={{ height: SP.s4 }} />
       {items().length ? (
