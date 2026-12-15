@@ -1,8 +1,8 @@
 // [INPUT]: 依赖 types 的数据形状、fs 的项目文件夹、frozen 的冻结暂存、shots 的写图与概览、mac / win 的系统能力；开启 nsh 特性时依赖 nsh-core 的模块宏。
 // [OUTPUT]: 提供 Rust 门面函数（permissions、hit_test、capture、freeze / keep_frozen / drop_frozen、render_overview、reshoot（改后图）、elements_in、read_text、
-//           clipboard_image、source_dir、take_keyboard、push_key / listen / heard / stop_listening（按住说话）…，
+//           clipboard_image、source_dir、take_keyboard、push_key / listen / heard / stop_listening（按住说话）、choose_folder / cloud_place（换根目录）、overlay_beat（拾取层看门狗）…，
 //           探针与测试直接调用），Error / Result，以及 nsh 特性下导出给 TSX 的 "mark-os" 模块 MarkOS
-//           （同步函数 + *_async 后台版本；拿键盘只有 async，经 run_on_main_thread 在主线程上做）。
+//           （同步函数 + *_async 后台版本；拿键盘与选文件夹只有 async，经 run_on_main_thread 在主线程上做）。
 // [POS]: mark-os 的入口与 NSH 边界。TSX 经 os.native.ts 拿到 MarkOS，函数一一对应 os.ts 的 MarkOS 接口。
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
@@ -203,6 +203,27 @@ pub fn stop_listening() -> Heard {
     platform::stop_listening()
 }
 
+/// 系统的选文件夹窗口（可新建文件夹），从 start 开始。选了返回绝对路径，取消为 None。主线程调用。
+pub fn choose_folder(start: Option<&str>) -> Option<String> {
+    platform::choose_folder(start)
+}
+
+/// path 落在会被云盘同步的地方时说是哪儿（iCloud 云盘、各家云盘、同步中的桌面与文稿、Windows 的 OneDrive），否则 None。
+pub fn cloud_place(path: &str) -> Option<String> {
+    platform::cloud_place(Path::new(path))
+}
+
+/// 界面每 250ms 报一次盖满整屏的层（拾取层、拖动影子层）还开着，关上时报 false。界面停摆时看门狗收起它、必要时退出进程，
+/// 把键鼠还给用户。返回自上次报以来是否被救过（救过时界面应退出拾取）。
+pub fn overlay_beat(up: bool) -> bool {
+    platform::overlay_beat(up)
+}
+
+/// 验收用：堵住主线程 ms 毫秒，看看门狗是否退出进程。只在 MARK_WATCHDOG_TEST=1 时生效，否则什么都不做返回 false。
+pub fn block_main_for_test(ms: u32) -> bool {
+    platform::block_main_for_test(ms)
+}
+
 /// 在访达 / 资源管理器里显示这个路径。
 pub fn reveal(path: &str) -> Result<()> {
     let p = Path::new(path);
@@ -251,6 +272,18 @@ mod platform {
         Err(Error::new(NO))
     }
     pub fn take_keyboard(_: Rect) -> bool {
+        false
+    }
+    pub fn choose_folder(_: Option<&str>) -> Option<String> {
+        None
+    }
+    pub fn cloud_place(_: &Path) -> Option<String> {
+        None
+    }
+    pub fn overlay_beat(_: bool) -> bool {
+        false
+    }
+    pub fn block_main_for_test(_: u32) -> bool {
         false
     }
     pub struct Still;
@@ -407,6 +440,31 @@ mod nsh {
         /// 改项目根目录（绝对路径），写进平台设置目录。
         pub fn set_root(path: String) -> Result<()> {
             crate::fs::Folders::system().set_root(&path)
+        }
+
+        /// 盖满整屏的层还开着（每 250ms 报一次，关上时报 false）。返回期间是否被看门狗救过。
+        pub fn overlay_beat(up: bool) -> bool {
+            super::overlay_beat(up)
+        }
+
+        /// 验收用：堵住主线程（只在 MARK_WATCHDOG_TEST=1 时生效）。
+        pub fn block_main_for_test(ms: u32) -> bool {
+            super::block_main_for_test(ms)
+        }
+
+        /// 换根目录时把原来根目录下的组搬到新根目录：同名的与搬不了的留在原处并写明原因。
+        pub fn move_projects(from: String, to: String) -> Result<crate::types::Moved> {
+            crate::fs::move_projects(&from, &to)
+        }
+
+        /// path 落在会被云盘同步的地方时说是哪儿，否则 null。
+        pub fn cloud_place(path: String) -> Option<String> {
+            super::cloud_place(&path)
+        }
+
+        /// 系统的选文件夹窗口（在主线程上开，可新建文件夹）。选了给绝对路径，取消为 null。
+        pub async fn choose_folder_async(start: Option<String>) -> Result<Option<String>> {
+            run_on_main_thread(move || super::choose_folder(start.as_deref())).await.map_err(|e| Error::new(e.to_string()))
         }
 
         /// 全部项目，按 updatedAt 新到旧。

@@ -4,7 +4,7 @@
  * [OUTPUT]: 预览与测试入口：总是跑在替身上，不碰真实系统。Storage 开关：
  *           preview.seed = "none" 从空白开始（否则预置两个示例项目）；preview.selection 假装前台选中了这段字；
  *           preview.trace 记录拖动的逐步耗时；preview.clipboardImage 假装剪贴板里有一张图；preview.noAccess 假装没开辅助功能；
- *           preview.windowGone 拍改后图时示例窗口已关；preview.say 输入框一出现就写好这句（截图时不能打字）；preview.talk 输入框一出现就摆出「正在听」（"error" 时摆出没授权）；preview.legacyRoot 项目还在旧的 ~/Documents/Mark（启动时搬家）；preview.showcase = "1" 把把手、拾取层、面板、审阅下拉和提示铺在一扇 1280×800 的窗里，画在假桌面上，供截图。
+ *           preview.windowGone 拍改后图时示例窗口已关；preview.say 输入框一出现就写好这句（截图时不能打字）；preview.talk 输入框一出现就摆出「正在听」（"error" 时摆出没授权）；preview.legacyRoot 项目还在旧的 ~/Documents/Mark（启动时搬家）；preview.folder 选文件夹时「用户」选的路径；preview.syncedDocuments 假装开着 iCloud「桌面与文稿」同步；preview.showcase = "1" 把把手、拾取层、面板、审阅下拉和提示铺在一扇 1280×800 的窗里，画在假桌面上，供截图。
  * [POS]: nsh run Preview.tsx 直接看界面；*.test.tsx 都从这里打开 Mark。接上真实系统层以后它也不变。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
@@ -140,10 +140,21 @@ function Showcase() {
 }
 
 async function preview() {
-  const [seed, selection, showcase, trace, clip, noAccess, words, legacy, listening, gone] = await Promise.all(
-    ["preview.seed", "preview.selection", "preview.showcase", "preview.trace", "preview.clipboardImage", "preview.noAccess", "preview.say", "preview.legacyRoot", "preview.talk", "preview.windowGone"].map(
-      (k) => Storage.getItem(k),
-    ),
+  const [seed, selection, showcase, trace, clip, noAccess, words, legacy, listening, gone, folder, synced] = await Promise.all(
+    [
+      "preview.seed",
+      "preview.selection",
+      "preview.showcase",
+      "preview.trace",
+      "preview.clipboardImage",
+      "preview.noAccess",
+      "preview.say",
+      "preview.legacyRoot",
+      "preview.talk",
+      "preview.windowGone",
+      "preview.folder",
+      "preview.syncedDocuments",
+    ].map((k) => Storage.getItem(k)),
   );
   // 截图时不能打字（按键会落到别的应用）：输入框一出现就替用户写好这句
   if (words)
@@ -167,17 +178,18 @@ async function preview() {
     ? SHOWCASE.frame
     : main && { x: main.bounds.origin.x, y: main.bounds.origin.y, w: main.bounds.size.width, h: main.bounds.size.height };
   const line = screen && { x: screen.x + screen.w / 2 - 300, y: screen.y + screen.h / 2 + 142, w: 420, h: 26 };
-  install(
-    createMockOS({
-      screen,
-      seed: seed !== "none",
-      selection: selection && line ? { text: selection, source: "selection", lines: [{ text: selection, frame: line }] } : null,
-      clipboardImage: () => (clip ? { w: 1280, h: 800 } : null),
-      permissions: noAccess ? { accessibility: false, screen: true } : undefined,
-      legacyRoot: !!legacy,
-      windowGone: !!gone,
-    }),
-  );
+  const mock = createMockOS({
+    screen,
+    seed: seed !== "none",
+    selection: selection && line ? { text: selection, source: "selection", lines: [{ text: selection, frame: line }] } : null,
+    clipboardImage: () => (clip ? { w: 1280, h: 800 } : null),
+    permissions: noAccess ? { accessibility: false, screen: true } : undefined,
+    legacyRoot: !!legacy,
+    windowGone: !!gone,
+    syncedDocuments: !!synced,
+  });
+  if (folder) mock.nextFolder(folder);
+  install(mock);
   launch(showcase ? Showcase : undefined, { global: !showcase });
 }
 void preview();

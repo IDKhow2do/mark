@@ -254,16 +254,16 @@ pub(super) fn open_web_tree(pid: i32) {
     });
 }
 
-/// 菜单栏由系统合成：依次问系统级元素、菜单所属应用、控制中心与 SystemUIServer。
+/// 菜单栏由系统合成：依次问前台应用（它的菜单）、菜单栏窗口的主人、控制中心与 SystemUIServer。
+/// 不问系统级元素：系统级命中按窗口层级找，点上若盖着 Mark 自己的窗口（把手、面板在菜单栏之上一层），
+/// 辅助功能会在这条后台线程上直接调进 Mark 自己的界面（同一进程不走跨进程消息），与主线程上的界面更新撞车。
 pub(super) fn menu_item_at(p: Point, owner: i32) -> Option<Ax> {
     let is_menu = |el: &AXUIElement| matches!(attr_string(el, "AXRole").as_deref(), Some("AXMenuBarItem" | "AXMenuExtra"));
-    if let Ok(Some(el)) = element_at(&system_wide(), p)
-        && is_menu(&el)
-        && pid_of(&el) != Some(screen::own_pid())
-    {
-        return Some(el);
+    let mut pids = Vec::new();
+    if let Some(app) = objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication() {
+        pids.push(app.processIdentifier());
     }
-    let mut pids = vec![owner];
+    pids.push(owner);
     for bundle in ["com.apple.controlcenter", "com.apple.systemuiserver"] {
         pids.extend(screen::running_pids(bundle));
     }

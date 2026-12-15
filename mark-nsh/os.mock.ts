@@ -2,12 +2,13 @@
  * [INPUT]: 依赖 os.ts 的 MarkOS 与各数据类型，NSH Storage（只写操作记录，供测试核对）。
  * [OUTPUT]: 提供 createMockOS、MockOS、MockOptions、demoScreen：内存里的假屏幕（一个嵌套的示例窗口、
  *           菜单栏和角落的通知按钮）、假项目文件夹、假剪贴板图片与假的冻结截图暂存。写批注、截图、冻结与切图、粘贴、打开文件夹、
- *           拿键盘、开始与停止听写、拍改后图记入 Storage "mock.journal"。拍改后图时示例窗口在就拍到，MockOptions.windowGone 时找不回。按住说话的键由测试按下（pressPushKey），听到的话由 MockOptions.speech 给。
+ *           拿键盘、开始与停止听写、拍改后图、换根目录、搬组与选文件夹记入 Storage "mock.journal"。换根目录后只列新根目录下的组；选文件夹给 nextFolder 设好的路径，
+ *           iCloud 云盘（与 MockOptions.syncedDocuments 时的桌面、文稿）下的路径算云盘。拍改后图时示例窗口在就拍到，MockOptions.windowGone 时找不回。按住说话的键由测试按下（pressPushKey），听到的话由 MockOptions.speech 给。
  * [POS]: MarkOS 的测试与预览替身。界面开发、nsh test 和截图都跑在它上面；真实实现在 os/ crate。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 import { Storage } from "nsh";
-import type { Element, Heard, Item, MarkOS, Permissions, Point, Project, PushKey, Rect, Shot, Target, TextRead } from "./os";
+import type { Element, Heard, Item, MarkOS, Moved, Permissions, Point, Project, PushKey, Rect, Shot, Target, TextRead } from "./os";
 import type { Later } from "./system";
 
 // 假屏幕上的一个元素：children 从外到内
@@ -23,9 +24,17 @@ export type MockOptions = {
   speech?: { words: string } | { error: string };
   legacyRoot?: boolean; // 项目还在旧版的默认根目录 ~/Documents/Mark：启动时搬到 ~/Mark
   windowGone?: boolean; // 拍改后图时示例窗口已经关了（找不回）
+  syncedDocuments?: boolean; // 开着 iCloud「桌面与文稿」同步：~/Documents、~/Desktop 下算云盘
 };
 export type MockOS = MarkOS &
-  Later & { screen: Rect; movePointer(p: Point): void; frozen(): number[]; pressPushKey(key: PushKey): void; listening(): boolean };
+  Later & {
+    screen: Rect;
+    movePointer(p: Point): void;
+    frozen(): number[];
+    pressPushKey(key: PushKey): void;
+    listening(): boolean;
+    nextFolder(path: string | null): void; // 下一次选文件夹时「用户」选的（null 为取消）
+  };
 
 const box = (x: number, y: number, w: number, h: number): Rect => ({ x, y, w, h });
 const inside = (r: Rect, p: Point) => p.x >= r.x && p.y >= r.y && p.x < r.x + r.w && p.y < r.y + r.h;
@@ -120,6 +129,8 @@ export function createMockOS(options: MockOptions = {}): MockOS {
   let heardChars: number | null = null; // 在听时已经「说」到第几个字；没在听为 null
   const LEGACY = "/Users/mark/Documents/Mark";
   let root = options.legacyRoot ? LEGACY : "/Users/mark/Mark";
+  let chosen = false; // 用户选过根目录：启动时的搬家不再动它
+  let picked: string | null = null;
   let tick = Date.parse("2026-12-14T09:00:00Z");
   const now = () => new Date((tick += 60_000)).toISOString();
   type Folder = { name: string; items: Item[]; next: number; updatedAt: string };
@@ -200,10 +211,45 @@ export function createMockOS(options: MockOptions = {}): MockOS {
       return { text: lines.map((l) => l.text).join("\n"), source: "ocr", lines };
     },
     root: () => root,
-    setRoot: (path) => (root = path),
-    // 搬家：把旧根目录下的项目整体换到 ~/Mark
+    setRoot(path) {
+      if (!path.startsWith("/")) throw Error("根目录要用绝对路径：" + path);
+      root = path;
+      chosen = true;
+      note("setRoot", path);
+    },
+    // 换根目录时搬组：同名的留在原处；两个根目录互相包含时拒绝（与系统层一致）
+    moveProjects(from, to): Moved {
+      const inside = (a: string, b: string) => a === b || a.startsWith(b + "/");
+      if (from !== to && (inside(to, from) || inside(from, to))) throw Error("新位置与原来的批注文件夹互相包含，搬不了；换个位置，或只换位置不搬");
+      const out: Moved = { moved: [], left: [] };
+      for (const [path, f] of [...folders].filter(([p]) => p.startsWith(from + "/")).sort((a, b) => a[1].name.localeCompare(b[1].name))) {
+        const next = `${to}/${f.name}`;
+        if (folders.has(next)) {
+          out.left.push({ name: f.name, why: "新位置已有同名的组" });
+          continue;
+        }
+        folders.delete(path);
+        folders.set(next, f);
+        out.moved.push(f.name);
+      }
+      note("moveProjects", { from, to, ...out });
+      return out;
+    },
+    cloudPlace(path) {
+      if (path.startsWith("/Users/mark/Library/Mobile Documents/")) return "iCloud 云盘";
+      if (options.syncedDocuments && /^\/Users\/mark\/(Documents|Desktop)(\/|$)/.test(path)) return `iCloud 同步的「${path.includes("/Documents") ? "文稿" : "桌面"}」`;
+      return null;
+    },
+    nextFolder: (path) => (picked = path),
+    overlayBeat: () => false,
+    blockMainForTest: () => false,
+    chooseFolder(start) {
+      note("chooseFolder", start ?? null);
+      return picked;
+    },
+    // 搬家：把旧根目录下的项目整体换到 ~/Mark；用户选过根目录就不搬
     migrateRoot() {
-      if (root !== LEGACY) return null;
+      if (chosen || root !== LEGACY) return null;
       const to = "/Users/mark/Mark";
       for (const [path, f] of [...folders]) {
         folders.delete(path);
@@ -213,8 +259,12 @@ export function createMockOS(options: MockOptions = {}): MockOS {
       note("migrateRoot", { from: LEGACY, to });
       return { from: LEGACY, to };
     },
+    // 只列当前根目录下的组
     projects: () =>
-      [...folders.entries()].map(([path, f]) => info(path, f)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+      [...folders.entries()]
+        .filter(([path]) => path.startsWith(root + "/") && !path.slice(root.length + 1).includes("/"))
+        .map(([path, f]) => info(path, f))
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
     createProject(name) {
       const unique_ = unique(name);
       const path = `${root}/${unique_}`;

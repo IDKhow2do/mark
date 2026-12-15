@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 os.ts 的 MarkOS / MarkOSAsync 接口。不认识任何实现。
- * [OUTPUT]: 提供 os()（同步：权限、指针、项目文件夹、按住说话的键与听到的字）、osAsync()（后台：悬停、截图、冻结截图、框内元素、识字、读剪贴板图片、拿键盘、开始与停止听写、拍改后图）、
+ * [OUTPUT]: 提供 os()（同步：权限、指针、项目文件夹与换根目录、按住说话的键与听到的字）、osAsync()（后台：悬停、截图、冻结截图、框内元素、识字、读剪贴板图片、拿键盘、开始与停止听写、拍改后图、选文件夹）、
  *           install（启动前装上实现）与 asyncOf（把同步实现包成 Promise，替身用；只有后台版本的几项 Later 替身可选）。
  * [POS]: 界面与系统层之间唯一的接缝。App.tsx 装 os.native.ts 的真实实现，Preview.tsx 装 os.mock.ts 的替身。
  *        界面只写 os().xxx / osAsync().xxx；耗时操作一律走 osAsync，界面线程不等系统层。
@@ -28,6 +28,7 @@ export type Later = {
   listen(langs: string[]): string;
   stopListening(): Heard;
   reshoot(spec: Reshoot): Shot | null;
+  chooseFolder(start?: string): string | null;
 };
 // 同步实现的 Promise 版本：替身没有后台线程，结果放到下一个微任务里交回，时序与真实实现一致
 export function asyncOf(sync: MarkOS & Partial<Later>): MarkOSAsync {
@@ -48,6 +49,7 @@ export function asyncOf(sync: MarkOS & Partial<Later>): MarkOSAsync {
     listen: sync.listen ? (langs) => later(() => sync.listen!(langs)) : missing("listen"),
     stopListening: sync.stopListening ? () => later(() => sync.stopListening!()) : missing("stopListening"),
     reshoot: sync.reshoot ? (spec) => later(() => sync.reshoot!(spec)) : missing("reshoot"),
+    chooseFolder: (start) => later(() => sync.chooseFolder?.(start) ?? null),
   };
 }
 

@@ -1,7 +1,9 @@
 // [INPUT]: 依赖 ax（界面树读取与选区）、hit（悬停命中与框内元素）、capture（截图）、still（选中即冻结）、ocr（识字）、clipboard（剪贴板图片）、screen（窗口与显示器）、speech（按住说话），
 //          以及 AppKit 的 NSWorkspace、NSApplication、NSPanel。
 // [OUTPUT]: 提供 macOS 版 permissions、open_permission_settings、pointer、hit_test、selected_text、capture、read_text、
-//           clipboard_image、Still / freeze / keep（冻结现场与落盘）、window（拍改后图：找回一扇窗口单独截）、push_key / listen / heard / stop_listening（按住说话，见 speech）、elements_in、reveal、take_keyboard（拾取层面板拿键盘，不激活 Mark）。
+//           clipboard_image、Still / freeze / keep（冻结现场与落盘）、window（拍改后图：找回一扇窗口单独截）、push_key / listen / heard / stop_listening（按住说话，见 speech）、elements_in、reveal、
+//           choose_folder（NSOpenPanel 选文件夹）、cloud_place（iCloud 与云盘的位置）、take_keyboard（拾取层面板拿键盘，不激活 Mark）、
+//           overlay_beat / block_main_for_test（拾取层的看门狗，见 watchdog）。
 // [POS]: mark-os 的 macOS 实现（14+）。函数签名与 win 模块一致，由 lib.rs 按 cfg 选用。
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
@@ -15,18 +17,20 @@ mod speech;
 mod still;
 #[cfg(test)]
 mod tests;
+mod watchdog;
 
 pub use speech::{heard, push_key, stop_listening};
 pub use still::Still;
+pub use watchdog::{beat as overlay_beat, block_main_for_test};
 
 use std::path::Path;
 
 use objc2::MainThreadMarker;
-use objc2_app_kit::{NSApplication, NSPanel, NSWindowStyleMask, NSWorkspace};
+use objc2_app_kit::{NSApplication, NSModalResponseOK, NSOpenPanel, NSPanel, NSPopUpMenuWindowLevel, NSWindowStyleMask, NSWorkspace};
 use objc2_application_services::{AXIsProcessTrustedWithOptions, kAXTrustedCheckOptionPrompt};
 use objc2_core_foundation::{CFBoolean, CFDictionary, CFString, CFType};
 use objc2_core_graphics::{CGEvent, CGImage, CGRequestScreenCaptureAccess};
-use objc2_foundation::{NSArray, NSString, NSURL};
+use objc2_foundation::{NSArray, NSNumber, NSString, NSURL, NSURLIsUbiquitousItemKey};
 
 use crate::types::{Element, PermissionKind, Permissions, Point, Rect, Shot, Size, Target, TextRead};
 use crate::{Error, Result};
@@ -119,6 +123,56 @@ pub fn reveal(path: &Path) -> Result<()> {
     let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
     NSWorkspace::sharedWorkspace().activateFileViewerSelectingURLs(&NSArray::from_retained_slice(&[url]));
     Ok(())
+}
+
+/// 系统的选文件夹窗口：只能选文件夹、可新建文件夹，从 start 开始。Mark 的面板浮在程序坞之上，
+/// 这扇窗口要摆得更高才不被面板挡住；用户点了「更改…」才开，所以把 Mark 叫到前台。必须在主线程调用。
+pub fn choose_folder(start: Option<&str>) -> Option<String> {
+    let mtm = MainThreadMarker::new()?;
+    let panel = NSOpenPanel::openPanel(mtm);
+    panel.setCanChooseDirectories(true);
+    panel.setCanChooseFiles(false);
+    panel.setAllowsMultipleSelection(false);
+    panel.setCanCreateDirectories(true);
+    panel.setPrompt(Some(&NSString::from_str("用这个文件夹")));
+    panel.setMessage(Some(&NSString::from_str("批注放在哪个文件夹")));
+    if let Some(start) = start {
+        panel.setDirectoryURL(Some(&NSURL::fileURLWithPath(&NSString::from_str(start))));
+    }
+    panel.setLevel(NSPopUpMenuWindowLevel);
+    NSApplication::sharedApplication(mtm).activate();
+    if panel.runModal() != NSModalResponseOK {
+        return None;
+    }
+    Some(panel.URL()?.path()?.to_string())
+}
+
+/// path 落在会被云盘同步的地方时说是哪儿，见 fs::cloud_place。「桌面」「文稿」是否在同步：
+/// 系统说它在 iCloud 里（NSURLIsUbiquitousItemKey），或它由文件提供者管着（扩展属性 com.apple.file-provider-domain-id）。
+pub fn cloud_place(path: &Path) -> Option<String> {
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from)?;
+    // 符号链接到云盘里的也算：沿最近一个存在的上级解析
+    let real = path.ancestors().find_map(|a| std::fs::canonicalize(a).ok().map(|r| r.join(path.strip_prefix(a).unwrap_or(Path::new("")))));
+    let synced = |dir: &Path| ubiquitous(dir) || has_xattr(dir, "com.apple.file-provider-domain-id");
+    crate::fs::cloud_place(path, &home, &synced).or_else(|| real.and_then(|r| crate::fs::cloud_place(&r, &home, &synced)))
+}
+
+fn ubiquitous(dir: &Path) -> bool {
+    let url = NSURL::fileURLWithPath(&NSString::from_str(&dir.to_string_lossy()));
+    let mut value = None;
+    if unsafe { url.getResourceValue_forKey_error(&mut value, NSURLIsUbiquitousItemKey) }.is_err() {
+        return false;
+    }
+    value.and_then(|v| v.downcast::<NSNumber>().ok()).is_some_and(|n| n.boolValue())
+}
+
+fn has_xattr(dir: &Path, name: &str) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    unsafe extern "C" {
+        fn getxattr(path: *const std::ffi::c_char, name: *const std::ffi::c_char, value: *mut std::ffi::c_void, size: usize, position: u32, options: i32) -> isize;
+    }
+    let (Ok(p), Ok(n)) = (std::ffi::CString::new(dir.as_os_str().as_bytes()), std::ffi::CString::new(name)) else { return false };
+    unsafe { getxattr(p.as_ptr(), n.as_ptr(), std::ptr::null_mut(), 0, 0, 0) >= 0 }
 }
 
 /// 让 Mark 盖在 frame 上的那扇拾取层面板拿到键盘，而 Mark 仍不是前台应用（菜单栏仍是原应用的）。

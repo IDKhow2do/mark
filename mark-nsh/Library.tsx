@@ -1,9 +1,9 @@
 /**
- * [INPUT]: 依赖 projects 的项目与批注读写、after 的拍改后图、pick 的 start、prompt 的 describe、dock 的把手位置与屏幕、
+ * [INPUT]: 依赖 projects 的项目与批注读写、root 的换批注文件夹、after 的拍改后图、pick 的 start、prompt 的 describe、dock 的把手位置与屏幕、
  *           geometry 的 beside、ui 的面板状态、system 的权限查询、self 的部件登记、design 的组件，NSH Window / Scroll / Input。
  * [OUTPUT]: 提供 LibraryWindow（项目面板窗口）、escapeLibrary（Esc 先退编辑，再关面板）与 pasteIntoFolder
  *           （文件夹页里直接粘贴：一张图自成一条）。
- * [POS]: 项目即文件夹的界面：列表页新建、进入，悬停的行与当前组的行露出复制提示词、在访达中显示（复制以前的组不动当前组）；文件夹页改名、打开文件夹、复制提示词、拍改后图、改 / 删 / 继续添加批注，
+ * [POS]: 项目即文件夹的界面：列表页新建、进入、换批注文件夹（点路径或「更改…」，云盘里先提醒，原来有组时问搬不搬；见 root.ts），悬停的行与当前组的行露出复制提示词、在访达中显示（复制以前的组不动当前组）；文件夹页改名、打开文件夹、复制提示词、拍改后图、改 / 删 / 继续添加批注，
  *        拍过改后图的条目改前改后并排（没拍成的写原因），
  *        每条右边可复制原话、在访达里选中这一条的文件，
  *        编辑批注时粘贴图片挂到这条（缩略图可去掉）。从审阅下拉点进来时滚到那一条并用淡朱红标出。
@@ -38,6 +38,7 @@ import {
   revealItem,
 } from "./projects";
 import { describe } from "./prompt";
+import { cancelRoot, changeRoot, choosingFolder, rootAsk, rootPath, switchRoot, tilde, useAnyway, type RootAsk } from "./root";
 import { Origin, part } from "./self";
 import { os } from "./system";
 import { closeLibrary, library, notify, openLibrary, SHORTCUT, UNDO } from "./ui";
@@ -72,7 +73,6 @@ const when = (iso: string) => {
     : `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ` +
         `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 };
-const home = (path: string) => path.replace(/^\/Users\/[^/]+/, "~").replace(/^[A-Z]:\\Users\\[^\\]+/i, "~");
 
 function Permissions() {
   const ref = part("Permissions", "权限提示");
@@ -137,9 +137,7 @@ function ProjectsPage() {
           <Label size={T.base} weight={T.semibold} color={C.strong}>
             项目
           </Label>
-          <Label size={T.caption} color={C.meta}>
-            {home(os().root())}
-          </Label>
+          <RootLine />
         </View>
         <ToolButton
           id="newProject"
@@ -155,6 +153,7 @@ function ProjectsPage() {
           }}
         />
       </View>
+      {rootAsk() ? <RootAskBox /> : null}
       <Permissions />
       <Separator />
       <Scroll style={{ flex: 1 }}>
@@ -172,6 +171,67 @@ function ProjectsPage() {
       </Scroll>
       <Settings />
     </>
+  );
+}
+
+// 批注文件夹在哪：路径（主目录缩成 ~）点了就能换；旁边是在访达中显示与更改…
+function RootLine() {
+  const ref = part("RootLine", "批注文件夹位置");
+  return (
+    <View ref={ref} style={{ flexDirection: "row", alignItems: "center", gap: SP.s2 }}>
+      <View
+        testID="root"
+        role="button"
+        accessibilityLabel="更改批注文件夹"
+        tooltip="更改批注文件夹…"
+        onPress={() => void changeRoot()}
+        style={{ flexShrink: 1, cursor: "pointer" }}
+      >
+        <Label size={T.caption} color={C.meta}>
+          {tilde(rootPath())}
+        </Label>
+      </View>
+      <ToolButton id="revealRoot" name="folderOpen" label="在访达中显示" tip action={() => reveal(rootPath())} size={Z.iconSm + SP.s8} color={C.meta} />
+      <ToolButton id="changeRoot" name="rename" label="更改…" tip action={() => void changeRoot()} size={Z.iconSm + SP.s8} color={C.meta} />
+    </View>
+  );
+}
+
+// 换批注文件夹途中问的一句：选的在云盘里先提醒（仍然使用 / 重新选）；原来有组时问一次搬不搬
+function RootAskBox() {
+  const ref = part("RootAsk", "换批注文件夹时的提醒与询问");
+  const ask = () => rootAsk();
+  const cloud = () => (ask()?.kind === "cloud" ? (ask() as Extract<RootAsk, { kind: "cloud" }>) : null);
+  const move = () => (ask()?.kind === "move" ? (ask() as Extract<RootAsk, { kind: "move" }>) : null);
+  return (
+    <View
+      ref={ref}
+      testID="rootAsk"
+      style={{ ...enter(-3, 0.99), gap: SP.s8, padding: SP.s8 + SP.s2, borderRadius: R.button, backgroundColor: cloud() ? C.warnBg : C.band }}
+    >
+      {cloud() ? (
+        <Label size={T.caption} color={C.warn} lines={3}>
+          {`「${tilde(cloud()!.path)}」在${cloud()!.place}里：截图会在后台一直同步、占地方，两台电脑同时改还会冲突。`}
+        </Label>
+      ) : (
+        <Label size={T.caption} color={C.ink} lines={3}>
+          {`原来的 ${move()?.count ?? 0} 组也搬到「${tilde(move()?.to ?? "")}」吗？`}
+        </Label>
+      )}
+      {cloud() ? (
+        <View style={{ flexDirection: "row", gap: SP.s4 }}>
+          <Button id="rootAnyway" label="仍然使用" action={useAnyway} />
+          <Button id="rootRechoose" label="重新选" primary action={() => void changeRoot()} />
+          <Button id="rootCancel" label="取消" action={cancelRoot} />
+        </View>
+      ) : (
+        <View style={{ flexDirection: "row", gap: SP.s4 }}>
+          <Button id="rootMove" label="搬过去" primary action={() => void switchRoot(move()!.to, true)} />
+          <Button id="rootSwitch" label="只换位置" action={() => void switchRoot(move()!.to, false)} />
+          <Button id="rootCancel" label="取消" action={cancelRoot} />
+        </View>
+      )}
+    </View>
   );
 }
 
@@ -363,7 +423,7 @@ function FolderPage(p: { project: Project }) {
         />
       </View>
       <Label size={T.caption} color={C.meta}>
-        {home(path())}
+        {tilde(path())}
       </Label>
       <Permissions />
       <View ref={actions} style={{ flexDirection: "row", gap: 8 }}>
@@ -454,8 +514,8 @@ export function LibraryWindow() {
       }}
       closeOnBlur={false}
       onFocusChange={(e) => {
-        // 失焦即收起；拾取中拾取层拿走焦点时不收，面板留着供批注
-        if (!e.focused && !picking()) closeLibrary();
+        // 失焦即收起；拾取中拾取层拿走焦点时不收，面板留着供批注；选文件夹的窗口开着时也不收，选完回来接着问
+        if (!e.focused && !picking() && !choosingFolder()) closeLibrary();
       }}
       closeOnEscape={false}
       defaultPosition={{ x: at.x - SHADE, y: at.y - SHADE }}

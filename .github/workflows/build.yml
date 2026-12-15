@@ -1,13 +1,20 @@
-# 每次推送：Windows 与 macOS 上类型检查、无头测试、打包，产物挂在本次运行的 Artifacts 里
+# 每次推送：Windows 与 macOS 上类型检查、无头测试、打包。
+# 打包不等测试：测试没全过也出包（测试结果照样标红）。
+# 推到 main：更新预发布「nightly」的下载；推 v* 标签：发正式版。
 name: build
 
 on:
   push:
+    branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
 env:
   NSH_VERSION: v0.9.0
+
+permissions:
+  contents: write
 
 jobs:
   windows:
@@ -28,16 +35,27 @@ jobs:
         working-directory: mark-nsh
         run: nsh check .
       - name: Headless tests
+        id: tests
+        continue-on-error: true
         working-directory: mark-nsh
         run: nsh test .
       - name: Package
         working-directory: mark-nsh
         run: nsh package . --target windows
+      - name: Collect
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $zip = Get-ChildItem -Recurse mark-nsh/.nsh/out -Filter *.zip | Select-Object -First 1
+          Copy-Item $zip.FullName dist/Mark-windows-x64.zip
       - uses: actions/upload-artifact@v4
         with:
           name: mark-windows
-          path: mark-nsh/.nsh/out/**/*.zip
+          path: dist/Mark-windows-x64.zip
           if-no-files-found: error
+      - name: Tests must pass
+        if: steps.tests.outcome == 'failure'
+        run: exit 1
 
   macos:
     runs-on: macos-15
@@ -50,20 +68,57 @@ jobs:
         run: |
           curl -fsSL https://github.com/longbridge/nsh/releases/download/$NSH_VERSION/install.sh | sh
           echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Design tokens only from design.tsx
         run: node probes/mark-tokens.mjs
       - name: Check
         working-directory: mark-nsh
         run: nsh check .
       - name: Headless tests
+        id: tests
+        continue-on-error: true
         working-directory: mark-nsh
         run: nsh test .
       - name: Package (unsigned)
         working-directory: mark-nsh
         run: nsh package . --target macos
+      - name: Collect
+        run: |
+          mkdir -p dist
+          ditto -c -k --keepParent mark-nsh/.nsh/out/Mark.app dist/Mark-macos-unsigned.zip
       - uses: actions/upload-artifact@v4
         with:
           name: mark-macos-unsigned
-          path: mark-nsh/.nsh/out/*.app
+          path: dist/Mark-macos-unsigned.zip
           if-no-files-found: error
+      - name: Tests must pass
+        if: steps.tests.outcome == 'failure'
+        run: exit 1
+
+  release:
+    needs: [windows, macos]
+    # 测试没全过也发：下载给人试用；页面上写明本次测试结果
+    if: always() && github.event_name == 'push' && needs.windows.result != 'cancelled' && needs.macos.result != 'cancelled'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          WIN: ${{ needs.windows.result }}
+          MAC: ${{ needs.macos.result }}
+        run: |
+          ls dist
+          notes="Built from ${GITHUB_SHA::7}. Tests — Windows: $WIN, macOS: $MAC.
+          Windows: unzip Mark-windows-x64.zip and run Mark.exe (SmartScreen may ask: More info → Run anyway).
+          macOS: unsigned; right-click Mark.app → Open the first time, or build locally with mark-nsh/package.sh."
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            gh release create "$GITHUB_REF_NAME" dist/* --repo "$REPO" --title "Mark $GITHUB_REF_NAME" --notes "$notes"
+          else
+            gh release delete nightly --repo "$REPO" --yes --cleanup-tag || true
+            gh release create nightly dist/* --repo "$REPO" --prerelease --target "$GITHUB_SHA" \
+              --title "Mark nightly (${GITHUB_SHA::7})" --notes "$notes"
+          fi

@@ -13,10 +13,10 @@ Platforms: macOS 14+ (daily use) and Windows 11 (in testing).
 
 ## Download
 
-Every push builds a Windows zip and a macOS app in [Actions](../../actions) → latest run → Artifacts.
+[Releases](../../releases): **nightly** is rebuilt on every push to `main`; tagged versions are stable.
 
-- **Windows:** unzip `mark-windows`, run `Mark.exe`.
-- **macOS:** the CI build is unsigned. Build locally (below) to get a signed app that keeps its permissions across updates.
+- **Windows:** download `Mark-windows-x64.zip`, unzip, run `Mark.exe` (SmartScreen: More info → Run anyway).
+- **macOS:** `Mark-macos-unsigned.zip` is unsigned (right-click → Open the first time). Build locally (below) for a signed app that keeps its permissions across updates.
 
 ## Build from source
 

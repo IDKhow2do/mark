@@ -1,12 +1,12 @@
 {
-  "BeforeAfter": "Library.tsx:217",
+  "BeforeAfter": "Library.tsx:277",
   "Composer": "Composer.tsx:31",
-  "FolderPage.actions": "Library.tsx:320",
-  "FolderPage.addMore": "Library.tsx:321",
+  "FolderPage.actions": "Library.tsx:380",
+  "FolderPage.addMore": "Library.tsx:381",
   "Grip": "Handle.tsx:127",
   "HandleTip": "Handle.tsx:326",
-  "ItemRow": "Library.tsx:247",
-  "LibraryPanel": "Library.tsx:407",
+  "ItemRow": "Library.tsx:307",
+  "LibraryPanel": "Library.tsx:467",
   "Permissions": "Library.tsx:78",
   "Pill": "Handle.tsx:172",
   "Pill.handoff": "Handle.tsx:175",
@@ -20,7 +20,9 @@
   "Review": "Review.tsx:170",
   "Review.folder": "Review.tsx:171",
   "Review.row": "Review.tsx:63",
-  "Settings": "Library.tsx:180",
+  "RootAsk": "Library.tsx:202",
+  "RootLine": "Library.tsx:179",
+  "Settings": "Library.tsx:240",
   "Tab": "Handle.tsx:405",
-  "Thumbs": "Library.tsx:194"
+  "Thumbs": "Library.tsx:254"
 }

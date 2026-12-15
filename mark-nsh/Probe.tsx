@@ -7,17 +7,18 @@
  *           左下角一个小按钮 probe-keep 代替快捷键：开始拾取并留着项目面板（验收批注 Mark 自己的面板）。
  *           剪贴板不碰：clipboardImage（同步与后台）改截夹具窗口左上一角；验收脚本也不按 ⌘V。日志只记夹具里的名字与文字。
  *           每一步在标准输出打一行 PROOF {json}（带毫秒时间戳 t）：拾取开关、草稿、输入框位置、打的字、记下的批注、拿键盘的结果、
- *           冻结与切图、识字与框内元素、显示器可见区、悬停的元素、提示条、空回车的提醒、审阅下拉开关、删除，
+ *           草稿里合成一条的几个元素与 ⌘ 拖的箭头、冻结与切图、识字与框内元素、显示器可见区、悬停的元素、提示条、空回车的提醒、审阅下拉开关、删除，
  *           框文字的预读（夹具的行；夹具标题带「慢识字」时故意慢 SLOW_OCR）、拖动中高亮几段、框旁的「正在识别 / 没读到」与它的位置，
- *           按住说话的键（真的）与开始、停止听写（替身给固定一句 SPOKEN，不开麦克风、不弹授权框），拍改后图（真的：找回夹具窗口单独截）。
+ *           看门狗（真的）：⌃⌥⇧H / ⌃⌥⇧G 让界面线程忙 HANG / HANG_SHORT 毫秒、⌃⌥⇧J 堵住主线程 BLOCK 毫秒，被救时记 rescued；
+ *           按住说话的键（真的）与开始、停止听写（替身给固定一句 SPOKEN，不开麦克风、不弹授权框），拖把手的影子（位置、收起几成、朝向、磁吸）与落点（每次启动先清掉把手的位置，从默认处起），拍改后图（真的：找回夹具窗口单独截）。
  * [POS]: 只给 proof/ 的夹具验收用，不进正式包（正式入口是 App.tsx）。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
-import { effect, View } from "nsh";
+import { effect, keymap, Storage, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { COMPOSER, composerSize } from "./Composer";
 import { C } from "./design";
-import { screens } from "./dock";
+import { ghost, landing, screens } from "./dock";
 import { anchorNear, center, screenAt } from "./geometry";
 import { launch, Mark } from "./Mark";
 import type { MarkOS, MarkOSAsync } from "./os";
@@ -38,6 +39,9 @@ const log = (what: string, data: unknown) => console.log("PROOF " + JSON.stringi
 // 系统能力用真的，项目文件夹用内存里的（根在 /tmp）。按住说话：键是真的（读系统的键盘状态），
 // 听写用替身（固定一句话），验收时不开麦克风、不弹授权框
 const SPOKEN = "把按钮改成蓝色";
+const HANG = 6000; // 看门狗验收：界面线程一直不回来（看门狗收起拾取层后再等 3 秒就退出进程）
+const HANG_SHORT = 3000; // 看门狗验收：界面线程停摆一会儿（收起之后回来，得知被救过）
+const BLOCK = 4000; // 看门狗验收：主线程堵多久
 const folders = createMockOS({ speech: { words: SPOKEN } });
 folders.setRoot(ROOT);
 // 只记夹具里的名字与文字：大框与悬停可能碰到夹具后面用户自己的窗口，那些内容不进日志
@@ -92,6 +96,15 @@ const sync: MarkOS = {
     return k;
   },
   heard: () => folders.heard(),
+  moveProjects: (from, to) => folders.moveProjects(from, to),
+  cloudPlace: (path) => folders.cloudPlace(path),
+  // 看门狗是真的：报平安照常报，被救时记一笔
+  overlayBeat: (up) => {
+    const rescued = os.overlayBeat(up);
+    if (rescued) log("rescued", {});
+    return rescued;
+  },
+  blockMainForTest: (ms) => os.blockMainForTest(ms),
 };
 const later: MarkOSAsync = {
   ...osAsync,
@@ -155,6 +168,8 @@ const later: MarkOSAsync = {
   },
 };
 install(sync, later);
+// 把手每次从默认位置起：上一次验收可能把它拖成了角上的细条（先于 Mark 启动时读位置发出）
+void Storage.removeItem("mark.dock");
 // 验收用的小按钮：像按快捷键那样开始拾取并留着项目面板（Probe 不注册快捷键，也不向别的应用发组合键）。
 // 放在主屏左下角，不挡夹具；驱动按 AX 标识按它
 const KEEP = { x: 16, y: 800, w: 120, h: 28 };
@@ -186,6 +201,19 @@ function ProbeRoot() {
   );
 }
 launch(ProbeRoot, { shortcut: false });
+// 看门狗验收（驱动只向验收用的 Mark 按这几组键）：⌃⌥⇧H / ⌃⌥⇧G 让界面线程忙 HANG / HANG_SHORT（界面停摆，不再报平安）；
+// ⌃⌥⇧J 堵住主线程 4 秒（系统层只在 MARK_WATCHDOG_TEST=1 时照做，看门狗应退出进程）
+function hang(ms: number) {
+  log("hang", { ms });
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    // 忙等：模拟界面线程停摆
+  }
+  log("hangOver", {});
+}
+keymap.bind("ctrl+alt+shift+h", () => hang(HANG), { scope: "app", when: "always", overFocused: true });
+keymap.bind("ctrl+alt+shift+g", () => hang(HANG_SHORT), { scope: "app", when: "always", overFocused: true });
+keymap.bind("ctrl+alt+shift+j", () => log("blockMain", { ok: os.blockMainForTest(BLOCK) }), { scope: "app", when: "always", overFocused: true });
 
 // 拾取开关；启动后自动开始一次
 setTimeout(() => void (picking() ? undefined : start()), FIRST);
@@ -227,7 +255,8 @@ effect(() => {
   const tallest = composerSize(d, COMPOSER.line * COMPOSER.lines);
   const at = anchorNear(d.rect, size, s.visible, tallest.h);
   const who = ours(d.target) ? { target: d.target.app?.name, window: d.target.window, text: d.text } : { target: "(夹具外)" };
-  log("draft", { open: true, kind: d.kind, rect: d.rect, composer: { ...at, ...size }, fragments: d.marks?.length, ...who });
+  const move = d.moveTo ? { from: d.moveTo.from, to: d.moveTo.to, onto: ours(d.target) ? d.moveTo.onto?.label : undefined } : undefined;
+  log("draft", { open: true, kind: d.kind, rect: d.rect, composer: { ...at, ...size }, fragments: d.marks?.length, parts: d.targets?.length, move, ...who });
 });
 effect(() => log("say", { text: say() }));
 // 按住说话：正在听或没听成（波形的响度不记）
@@ -237,3 +266,14 @@ effect(() => {
 });
 // 显示器的可见区变化（程序坞、菜单栏显隐）：拾取层不应因此重建
 effect(() => log("screens", { list: screens().map((s) => ({ id: s.id, frame: s.frame, visible: s.visible })) }));
+// 拖把手：影子的位置、收起到几成、展开朝向、被哪条边吸住几成；落定到哪
+effect(() => {
+  const g = ghost();
+  if (!g) return;
+  const pull = g.pull ? { edge: g.pull.edge, e: Math.round(g.pull.e * 1000) / 1000, corner: g.pull.corner } : undefined;
+  log("ghost", { x: g.x, y: g.y, w: g.w, h: g.h, fold: g.fold, side: g.side, pull });
+});
+effect(() => {
+  const l = landing();
+  if (l) log("landing", { to: l.to });
+});

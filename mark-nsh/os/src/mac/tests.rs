@@ -1,6 +1,6 @@
 // [INPUT]: 依赖 mac 的各子模块；开发依赖 CoreText 画一行合成文字。
 // [OUTPUT]: 提供 macOS 系统层的 cargo test：不需授权的直接断言，需要授权的没有就跳过并说明。
-// [POS]: 在 mac 中守住「权限缺失时也能给出可解释的结果」「识字链路可用」与「冻结的整屏能切出带朱红框的全貌与原分辨率局部」。
+// [POS]: 在 mac 中守住「权限缺失时也能给出可解释的结果」「识字链路可用」「冻结的整屏能切出带朱红框的全貌与原分辨率局部」与「认得 iCloud 云盘」。
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
 use objc2_core_foundation::{CFAttributedString, CFBoolean, CFDictionary, CFRetained, CFString, CFType, CGPoint, CGRect, CGSize};
@@ -253,4 +253,13 @@ fn capture_rejects_bad_destinations() {
     assert!(crate::capture(r, "relative.png", false).is_err());
     assert!(crate::capture(r, "/tmp/not-png.jpg", false).is_err());
     assert!(crate::capture(Rect { w: 0.0, ..r }, "/tmp/zero.png", false).is_err());
+}
+
+#[test]
+fn cloud_place_knows_icloud_drive_and_not_a_plain_folder() {
+    // 只读路径与系统属性，不建文件夹
+    let home = std::env::var("HOME").unwrap();
+    let icloud = format!("{home}/Library/Mobile Documents/com~apple~CloudDocs/Mark");
+    assert_eq!(crate::cloud_place(&icloud).as_deref(), Some("iCloud 云盘"));
+    assert_eq!(crate::cloud_place("/tmp/mark-root-test/Mark"), None);
 }

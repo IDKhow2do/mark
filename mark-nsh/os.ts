@@ -70,6 +70,8 @@ export type Heard = { text: string; level: number; done: boolean; error?: string
 // <root>/<项目名>/items/NNN.json 一条批注一个文件（Item）
 // <root>/<项目名>/shots/NNN-*.png 这条批注的局部图、概览与粘贴的图（NNN-paste.png）
 export type Project = { name: string; path: string; items: number; updatedAt: string };
+// 换根目录时把原来的组搬过去：搬成的组名，与留在原处的组（名字与一句原因）
+export type Moved = { moved: string[]; left: { name: string; why: string }[] };
 // 与 contracts/annotation.ts 同义：改软件本身，还是处理软件里的内容
 export type Intent = "change-software" | "act-on-content";
 // ⌘ 拖动「把它挪到这里」：from 为拖起的元素范围，to 为松手处（全局 pt），onto 为松手处最深的元素
@@ -122,7 +124,16 @@ export interface MarkOS {
 
   // 项目文件夹
   root(): string; // 默认 ~/Mark（Windows %USERPROFILE%\Mark）
-  setRoot(path: string): void;
+  setRoot(path: string): void; // 写进设置，之后一直用它；启动时的旧根目录搬家不再动它
+  // 换根目录时把 from 下的组逐个搬到 to（同一个卷改名，跨卷复制核对后删旧）；同名的与搬不了的留在原处。两者互相包含时拒绝
+  moveProjects(from: string, to: string): Moved;
+  // 拾取层看门狗：盖满整屏的层开着时每 250ms 报一次 up，关上时报 false。界面停摆（1.5 秒不报、按 Esc 层不收、主线程卡住）时
+  // 系统层自己收起层或退出进程，把键鼠还给用户。返回自上次报以来是否被救过（救过就退出拾取）
+  overlayBeat(up: boolean): boolean;
+  // 验收用：堵住主线程 ms 毫秒（系统层只在 MARK_WATCHDOG_TEST=1 时照做，否则返回 false）
+  blockMainForTest(ms: number): boolean;
+  // path 落在会被云盘同步的地方（iCloud 云盘、各家云盘、同步中的桌面与文稿、OneDrive）时说是哪儿，否则 null
+  cloudPlace(path: string): string | null;
   // 旧版默认根目录 ~/Documents/Mark 搬到 ~/Mark：没设过根目录、新位置还没有时只做一次，启动时调。搬了返回从哪到哪
   migrateRoot(): { from: string; to: string } | null;
   projects(): Project[]; // 按 updatedAt 新到旧
@@ -174,4 +185,6 @@ export interface MarkOSAsync {
   // 拍改后图：找回那扇窗口单独截（别的窗口挡着也截得到它），切出改前那一块写到 dest。没找到窗口为 null；
   // 那一块已不在窗口里、没授权或 Windows（还没做）时拒绝
   reshoot(spec: Reshoot): Promise<Shot | null>;
+  // 系统的选文件夹窗口（可新建文件夹），从 start 开始；在主线程上开，只有后台版本。选了给绝对路径，取消为 null
+  chooseFolder(start?: string): Promise<string | null>;
 }

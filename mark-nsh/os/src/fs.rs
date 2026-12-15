@@ -1,6 +1,6 @@
 // [INPUT]: 依赖 std 文件系统、serde_json，及 types 的 Project、Item、Draft。
-// [OUTPUT]: 提供 Folders（根目录设置、项目列表、新建）与 rename_project、items、save_item、delete_item、
-//           valid_name、render_markdown、iso_time。
+// [OUTPUT]: 提供 Folders（根目录设置、项目列表、新建）与 move_projects（换根目录时把组搬过去）、cloud_place（会被云盘同步的位置）、
+//           rename_project、items、save_item、delete_item、valid_name、render_markdown、iso_time。
 // [POS]: 在 mark-os 中实现「项目即文件夹」。纯 Rust，macOS 与 Windows 共用，不含平台代码。
 //        lib.rs 把它导出给 TSX；mac / win 只负责 reveal。
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -20,7 +20,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::types::{After, Draft, Element, Intent, Item, ItemKind, MoveTo, Project, RootMove};
+use crate::types::{After, Draft, Element, Intent, Item, ItemKind, Left, MoveTo, Moved, Project, RootMove};
 use crate::{Error, Result};
 
 const APP_ID: &str = "dev.stem.mark";
@@ -85,7 +85,7 @@ impl Folders {
     }
 
     /// 旧版的默认根目录 ~/Documents/Mark 搬到 ~/Mark：只在没设过根目录、~/Mark 还不存在、旧目录在时做，
-    /// 做过一次之后条件不再成立。同一个卷上一次改名；跨卷先复制、逐个核对大小，再删掉旧的。
+    /// 做过一次之后条件不再成立；用户自己选过根目录（setRoot）就永远不搬。搬法见 move_dir。
     /// 搬了返回新根目录，没搬返回 None。
     pub fn migrate(&self) -> Result<Option<RootMove>> {
         if self.chosen().is_some() {
@@ -95,24 +95,9 @@ impl Folders {
         if new.exists() || !old.is_dir() {
             return Ok(None);
         }
-        let moved = || Some(RootMove { from: old.to_string_lossy().into_owned(), to: new.to_string_lossy().into_owned() });
         let _guard = lock();
-        match fs::rename(&old, &new) {
-            Ok(()) => return Ok(moved()),
-            Err(e) if !cross_device(&e) => return Err(Error::io("没能把批注文件夹搬到新位置", &old, e)),
-            Err(_) => {}
-        }
-        // 跨卷：复制到临时名，核对后再改成正式名，最后删掉旧的。中途失败就删掉半份副本，旧的原样留着
-        let temp = self.home.join(format!(".{ROOT_NAME}.moving"));
-        let _ = fs::remove_dir_all(&temp);
-        let copied = copy_tree(&old, &temp).and_then(|()| same_tree(&old, &temp));
-        if let Err(e) = copied {
-            let _ = fs::remove_dir_all(&temp);
-            return Err(e);
-        }
-        fs::rename(&temp, &new).map_err(|e| Error::io("没能把批注文件夹搬到新位置", &new, e))?;
-        fs::remove_dir_all(&old).map_err(|e| Error::io("新位置已就绪，但没能删掉旧的批注文件夹", &old, e))?;
-        Ok(moved())
+        move_dir(&old, &new, &self.home.join(format!(".{ROOT_NAME}.moving")))?;
+        Ok(Some(RootMove { from: old.to_string_lossy().into_owned(), to: new.to_string_lossy().into_owned() }))
     }
 
     /// 改根目录。必须是绝对路径；目录不存在就建。
@@ -159,6 +144,88 @@ impl Folders {
         refresh(&path)?;
         summary(&path)
     }
+}
+
+/// 把文件夹 old 搬到 new（new 不存在）：同一个卷上一次改名；跨卷先复制到 temp、逐个核对大小、改成正式名，
+/// 最后删掉旧的。中途失败就删掉半份副本，旧的原样留着。
+fn move_dir(old: &Path, new: &Path, temp: &Path) -> Result<()> {
+    match fs::rename(old, new) {
+        Ok(()) => return Ok(()),
+        Err(e) if !cross_device(&e) => return Err(Error::io("没能把批注文件夹搬到新位置", old, e)),
+        Err(_) => {}
+    }
+    let _ = fs::remove_dir_all(temp);
+    let copied = copy_tree(old, temp).and_then(|()| same_tree(old, temp));
+    if let Err(e) = copied {
+        let _ = fs::remove_dir_all(temp);
+        return Err(e);
+    }
+    fs::rename(temp, new).map_err(|e| Error::io("没能把批注文件夹搬到新位置", new, e))?;
+    fs::remove_dir_all(old).map_err(|e| Error::io("新位置已就绪，但没能删掉旧的批注文件夹", old, e))
+}
+
+/// 换根目录时把原来根目录下的组（不以点开头的文件夹）逐个搬到新根目录，搬法见 move_dir。
+/// 新位置已有同名的组、或搬的途中出错，那一组留在原处并写明原因，别的照搬。
+/// 两个根目录互相包含时不搬（新根目录自己会被当成一组搬进自己里面）。
+pub fn move_projects(from: &str, to: &str) -> Result<Moved> {
+    let (from, to) = (PathBuf::from(from), PathBuf::from(to));
+    if !from.is_absolute() || !to.is_absolute() {
+        return Err(Error::new("根目录要用绝对路径"));
+    }
+    if from == to {
+        return Ok(Moved::default());
+    }
+    if to.starts_with(&from) || from.starts_with(&to) {
+        return Err(Error::new("新位置与原来的批注文件夹互相包含，搬不了；换个位置，或只换位置不搬"));
+    }
+    fs::create_dir_all(&to).map_err(|e| Error::io("无法创建根目录", &to, e))?;
+    let Ok(entries) = fs::read_dir(&from) else { return Ok(Moved::default()) };
+    let mut names: Vec<String> = entries
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|name| !name.starts_with('.'))
+        .collect();
+    names.sort();
+    let _guard = lock();
+    let mut out = Moved::default();
+    for name in names {
+        let new = to.join(&name);
+        if new.exists() {
+            out.left.push(Left { name, why: "新位置已有同名的组".into() });
+            continue;
+        }
+        match move_dir(&from.join(&name), &new, &to.join(format!(".{name}.moving"))) {
+            Ok(()) => out.moved.push(name),
+            Err(e) => out.left.push(Left { name, why: e.to_string() }),
+        }
+    }
+    Ok(out)
+}
+
+/// path 落在会被云盘同步的地方时，说是哪儿（给人看的半句），否则 None。批注文件夹放在那里，截图一多就在后台上传，
+/// 两台机器同时写还会冲突。认得：iCloud 云盘（~/Library/Mobile Documents）、各家云盘（~/Library/CloudStorage/<家>-<账号>，
+/// 只说家名不说账号），以及开了 iCloud「桌面与文稿」同步时的 ~/Desktop、~/Documents（synced 问系统那个文件夹是否在同步）。
+/// home 与 synced 由平台层给，测试可换成临时目录与假的回答。
+pub fn cloud_place(path: &Path, home: &Path, synced: &dyn Fn(&Path) -> bool) -> Option<String> {
+    let library = home.join("Library");
+    if path.starts_with(library.join("Mobile Documents")) {
+        return Some("iCloud 云盘".into());
+    }
+    if let Ok(rest) = path.strip_prefix(library.join("CloudStorage")) {
+        let vendor = rest.components().next().map(|c| c.as_os_str().to_string_lossy().split('-').next().unwrap_or_default().to_owned());
+        return Some(match vendor {
+            Some(v) if !v.is_empty() => format!("{v} 云盘"),
+            _ => "云盘".into(),
+        });
+    }
+    for (dir, name) in [("Desktop", "桌面"), ("Documents", "文稿")] {
+        let d = home.join(dir);
+        if path.starts_with(&d) && synced(&d) {
+            return Some(format!("iCloud 同步的「{name}」"));
+        }
+    }
+    None
 }
 
 /// 改项目名：在同一父目录里改文件夹名，然后重写 mark.md 的标题。
@@ -838,6 +905,48 @@ mod tests {
         same_tree(&a, &b).unwrap();
         fs::write(b.join("p").join("items").join("001.json"), "{\"n\":1}").unwrap();
         assert!(same_tree(&a, &b).is_err());
+    }
+
+    #[test]
+    fn changing_root_moves_groups_and_leaves_same_names_with_a_reason() {
+        let t = Temp::new("moveroot");
+        let f = t.folders();
+        let a = f.create_project("官网").unwrap();
+        save_item(&a.path, draft("一")).unwrap();
+        f.create_project("设置页").unwrap();
+        fs::create_dir_all(t.0.join("root").join(".藏起来")).unwrap();
+        let to = t.0.join("新家");
+        fs::create_dir_all(to.join("设置页")).unwrap();
+        let out = move_projects(t.0.join("root").to_str().unwrap(), to.to_str().unwrap()).unwrap();
+        assert_eq!(out.moved, vec!["官网".to_owned()]);
+        assert_eq!(out.left.len(), 1);
+        assert_eq!(out.left[0].name, "设置页");
+        assert!(out.left[0].why.contains("同名"));
+        // 搬过去的组完整，原处没了；同名的留在原处；点开头的不动
+        assert_eq!(items(to.join("官网").to_str().unwrap()).unwrap()[0].say, "一");
+        assert!(!t.0.join("root").join("官网").exists());
+        assert!(t.0.join("root").join("设置页").is_dir());
+        assert!(t.0.join("root").join(".藏起来").is_dir());
+        // 换到原根目录里面（或反过来）不搬
+        assert!(move_projects(t.0.join("root").to_str().unwrap(), t.0.join("root").join("子").to_str().unwrap()).is_err());
+        assert!(move_projects(to.to_str().unwrap(), t.0.to_str().unwrap()).is_err());
+        assert!(move_projects("relative", to.to_str().unwrap()).is_err());
+    }
+
+    #[test]
+    fn cloud_places_are_named_without_the_account() {
+        let home = Path::new("/Users/u");
+        let never = |_: &Path| false;
+        let docs_synced = |d: &Path| d.ends_with("Documents");
+        let place = |p: &str, s: &dyn Fn(&Path) -> bool| cloud_place(Path::new(p), home, s);
+        assert_eq!(place("/Users/u/Library/Mobile Documents/com~apple~CloudDocs/Mark", &never).as_deref(), Some("iCloud 云盘"));
+        assert_eq!(place("/Users/u/Library/CloudStorage/OneDrive-Personal/Mark", &never).as_deref(), Some("OneDrive 云盘"));
+        assert_eq!(place("/Users/u/Library/CloudStorage/GoogleDrive-a@b.com/Mark", &never).as_deref(), Some("GoogleDrive 云盘"));
+        assert_eq!(place("/Users/u/Documents/Mark", &docs_synced).as_deref(), Some("iCloud 同步的「文稿」"));
+        assert_eq!(place("/Users/u/Documents/Mark", &never), None);
+        assert_eq!(place("/Users/u/Desktop/Mark", &docs_synced), None);
+        assert_eq!(place("/Users/u/Mark", &docs_synced), None);
+        assert_eq!(place("/Users/u/DocumentsOld/Mark", &docs_synced), None);
     }
 
     #[test]

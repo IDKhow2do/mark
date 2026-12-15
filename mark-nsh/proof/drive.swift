@@ -1,5 +1,8 @@
 // [INPUT]: 依赖 CoreGraphics 的事件与窗口列表、AppKit 的前台应用与图片读取；环境变量 FX_PID（夹具）与 PROBE_PID（验收用的 Mark）。
-// [OUTPUT]: 命令行 drive <命令>…：check | bounds | front | focus x y | move x y | click x y | drag x1 y1 x2 y2 |
+// [OUTPUT]: 命令行 drive <命令>…：check | bounds | front | focus x y | move x y | click x y | shiftclick x y | drag x1 y1 x2 y2 |
+//           cmddrag x1 y1 x2 y2（按着 ⌘ 拖）| down x y / dragto x y / up x y（分步拖，中间可截帧）| release x y（中止后松开）| ctrl down|up（单独按住 ⌃）|
+//           frames x y w h 张数 前缀（连拍一块，只画夹具与验收用的 Mark 的窗口，别的应用一律不进图）| overlay（只读：拾取层在不在）|
+//           key hang / hangshort / block（⌃⌥⇧H / ⌃⌥⇧G / ⌃⌥⇧J：看门狗验收）/ a |
 //           type 文字 | key esc|return|shiftreturn|cmdz（没有 ⌘V：粘贴会带上用户剪贴板的内容） | wait ms | inspect 图片.png |
 //           compare 图a.png 图b.png（缩小后逐点比，平均差多少）|
 //           ax（列出验收用的 Mark 的界面元素）| press 标识 | hoverid 标识 | user（用户有没有在动）。每条命令一行输出，DRIVE abort 即中止。
@@ -11,6 +14,7 @@
 import Cocoa
 import CoreGraphics
 import IOKit
+import ScreenCaptureKit
 
 let env = ProcessInfo.processInfo.environment
 let fx = Int32(env["FX_PID"] ?? "") ?? -1
@@ -18,11 +22,17 @@ let probe = Int32(env["PROBE_PID"] ?? "") ?? -1
 let ours: Set<Int32> = [fx, probe]
 let system: Set<String> = ["Window Server", "Dock", "WindowManager", "Notification Center", "Control Center", "SystemUIServer", "Bob"]
 
-// 按着的鼠标键：中止时先松开（mouseUp 送回按下时那扇窗，也就是夹具或验收用的 Mark），不留按住的键
+// 按着的鼠标键与 ⌃：中止时先松开（mouseUp 送回按下时那扇窗，也就是夹具或验收用的 Mark），不留按住的键
 var held: CGPoint?
+var ctrlHeld = false
 func fail(_ why: String) -> Never {
   if let p = held {
     let e = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: p, mouseButton: .left)!
+    e.post(tap: .cghidEventTap)
+  }
+  if ctrlHeld {
+    let e = CGEvent(keyboardEventSource: nil, virtualKey: 59, keyDown: false)!
+    e.flags = []
     e.post(tap: .cghidEventTap)
   }
   print("DRIVE abort:", why)
@@ -98,7 +108,7 @@ func mouse(_ type: CGEventType, _ p: CGPoint, flags: CGEventFlags = []) {
   e.flags = flags
   e.post(tap: .cghidEventTap)
   posted()
-  if type == .leftMouseDown { held = p }
+  if type == .leftMouseDown || type == .leftMouseDragged { held = p }
   if type == .leftMouseUp { held = nil }
 }
 func pause(_ ms: Int) { usleep(useconds_t(ms * 1000)) }
@@ -159,6 +169,43 @@ func probeElements() -> [(id: String, label: String, role: String, frame: CGRect
   return out
 }
 
+// 连拍：只把夹具与验收用的 Mark 的窗口画进图（过滤器只包含这两个进程），用户的应用、桌面一律不进图
+func frames(_ r: CGRect, _ count: Int, _ prefix: String) {
+  let sem = DispatchSemaphore(value: 0)
+  var content: SCShareableContent?
+  SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: true) { c, _ in
+    content = c
+    sem.signal()
+  }
+  sem.wait()
+  guard let content, let display = content.displays.first(where: { $0.frame.contains(CGPoint(x: r.midX, y: r.midY)) }) ?? content.displays.first
+  else { fail("读不到屏幕") }
+  let apps = content.applications.filter { ours.contains($0.processID) }
+  let filter = SCContentFilter(display: display, including: apps, exceptingWindows: [])
+  let scale = CGFloat(filter.pointPixelScale)
+  let cfg = SCStreamConfiguration()
+  cfg.sourceRect = CGRect(x: r.minX - display.frame.minX, y: r.minY - display.frame.minY, width: r.width, height: r.height)
+  cfg.width = Int(r.width * scale)
+  cfg.height = Int(r.height * scale)
+  cfg.showsCursor = false
+  let start = Date()
+  for i in 0..<count {
+    userQuiet()
+    var image: CGImage?
+    SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg) { img, _ in
+      image = img
+      sem.signal()
+    }
+    sem.wait()
+    guard let image else { fail("截不到第 \(i) 帧") }
+    let url = URL(fileURLWithPath: String(format: "%@-%02d.png", prefix, i)) as CFURL
+    guard let out = CGImageDestinationCreateWithURL(url, "public.png" as CFString, 1, nil) else { fail("写不了图") }
+    CGImageDestinationAddImage(out, image, nil)
+    CGImageDestinationFinalize(out)
+    print(String(format: "DRIVE frame %d %.0fms", i, Date().timeIntervalSince(start) * 1000))
+  }
+}
+
 var args = Array(CommandLine.arguments.dropFirst())
 func num() -> CGFloat { CGFloat(Double(args.removeFirst())!) }
 while !args.isEmpty {
@@ -188,6 +235,57 @@ while !args.isEmpty {
     mouse(.mouseMoved, p); pause(120)
     mouse(.leftMouseDown, p); pause(60)
     mouse(.leftMouseUp, p)
+  case "shiftclick":
+    // 按着 ⇧ 单击（合成一条）
+    let p = CGPoint(x: num(), y: num())
+    guardPoint(p)
+    mouse(.mouseMoved, p); pause(120)
+    mouse(.leftMouseDown, p, flags: .maskShift); pause(60)
+    mouse(.leftMouseUp, p, flags: .maskShift)
+  case "cmddrag":
+    // 按着 ⌘ 拖（把它挪到这里）
+    let a = CGPoint(x: num(), y: num()), b = CGPoint(x: num(), y: num())
+    guardPoint(a); guardPoint(b)
+    mouse(.mouseMoved, a); pause(150)
+    mouse(.leftMouseDown, a, flags: .maskCommand); pause(60)
+    for i in 1...20 {
+      let t = CGFloat(i) / 20
+      let p = CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)
+      guardPoint(p)
+      mouse(.leftMouseDragged, p, flags: .maskCommand); pause(16)
+    }
+    mouse(.leftMouseUp, b, flags: .maskCommand)
+  case "down":
+    let p = CGPoint(x: num(), y: num())
+    guardPoint(p)
+    mouse(.mouseMoved, p); pause(120)
+    mouse(.leftMouseDown, p)
+  case "dragto":
+    let p = CGPoint(x: num(), y: num())
+    guardPoint(p)
+    mouse(.leftMouseDragged, p)
+  case "up":
+    let p = CGPoint(x: num(), y: num())
+    mouse(.leftMouseUp, p)
+  case "release":
+    // 收尾：分步拖到一半中止时松开自己按下的键（不看用户在不在动：只是把按下的那一下收回，松开送回按下时那扇窗）
+    let p = CGPoint(x: num(), y: num())
+    let e = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: p, mouseButton: .left)!
+    e.post(tap: .cghidEventTap)
+  case "ctrl":
+    // 单独按住 / 松开 ⌃（按住说话）。前台必须是夹具或验收用的 Mark：键落在它们身上
+    let down = args.removeFirst() == "down"
+    guardFront()
+    userQuiet()
+    ctrlHeld = down
+    let e = CGEvent(keyboardEventSource: source, virtualKey: 59, keyDown: down)!
+    e.flags = down ? .maskControl : []
+    e.post(tap: .cghidEventTap)
+    posted()
+  case "frames":
+    let r = CGRect(x: num(), y: num(), width: num(), height: num())
+    let n = Int(num())
+    frames(r, n, args.removeFirst())
   case "drag":
     let a = CGPoint(x: num(), y: num()), b = CGPoint(x: num(), y: num())
     guardPoint(a); guardPoint(b)
@@ -207,6 +305,10 @@ while !args.isEmpty {
     case "return": key(36)
     case "shiftreturn": key(36, flags: .maskShift)
     case "cmdz": key(6, flags: .maskCommand)
+    case "hang": key(4, flags: [.maskControl, .maskAlternate, .maskShift]) // ⌃⌥⇧H：验收用的 Mark 让界面线程忙
+    case "block": key(38, flags: [.maskControl, .maskAlternate, .maskShift]) // ⌃⌥⇧J：验收用的 Mark 堵住主线程
+    case "hangshort": key(5, flags: [.maskControl, .maskAlternate, .maskShift]) // ⌃⌥⇧G：验收用的 Mark 让界面线程忙一会儿
+    case "a": key(0)
     default: fail("未知按键")
     }
   case "wait":
@@ -221,6 +323,14 @@ while !args.isEmpty {
     // 只读：用户有没有在动键鼠（比上一个合成事件晚的真人输入）
     userQuiet()
     print("DRIVE user quiet idle=\(String(format: "%.1f", hidIdle()))")
+  case "overlay":
+    // 只读：验收用的 Mark 有没有盖住一块屏八成以上的窗口（拾取层）
+    let up = windows().contains { w in
+      let pid = w[kCGWindowOwnerPID as String] as? Int32 ?? 0
+      let r = bounds(w)
+      return pid == probe && r.width * r.height >= screen.width * screen.height * 0.8
+    }
+    print("DRIVE overlay", up ? "up" : "down")
   case "ax":
     // 列出验收用的 Mark 的界面元素：标识、名字、角色、中心点（只读）
     for e in probeElements() {

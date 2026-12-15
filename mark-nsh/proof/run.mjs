@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // [INPUT]: 依赖 Node（child_process、fs）、swiftc、nsh 0.9.0（打包 ../Probe.tsx）、同目录的 Fixture.swift 与 drive.swift。
-// [OUTPUT]: node proof/run.mjs [--no-build]：在本机真实屏幕上按用户的用法走一遍 Mark 的拾取，最后让夹具「改过了」拍改后图对照。逐条打印 PASS / FAIL，有 FAIL 以 1 退出；
-//           产物（过程截图 sN-*.png、日志、批注里的图）都在 /tmp/mark-proof。
+// [OUTPUT]: node proof/run.mjs [--no-build] [--watchdog]：在本机真实屏幕上按用户的用法走一遍 Mark 的拾取，让夹具「改过了」拍改后图对照，
+//           再走 ⇧ 单击合成一条、⌘ 拖动挪到这里、按住 ⌃ 说话、拖把手（收起、换边一跳、三处磁吸、角上落成细条，连拍逐帧），
+//           最后验看门狗：界面线程停摆时拾取层 3 秒内收起、键鼠回到夹具；主线程卡住时进程退出、拾取层消失（--watchdog 只跑这两步）。逐条打印 PASS / FAIL，有 FAIL 以 1 退出；
+//           产物（过程截图 sN-*.png、拖把手的连拍 s14-*-NN.png、日志、批注里的图）都在 /tmp/mark-proof。连拍只画夹具与验收用的 Mark 的窗口。
 // [POS]: mark-nsh 的真机验收。自建夹具应用、打包验收用的 Mark（Probe.tsx，项目文件夹在 /tmp、不注册 ⌥⌘M、不碰剪贴板），
 //        只向这两个进程发合成输入（drive 每一步都核对），跑完退出二者。不按 ⌘V：系统粘贴事件会带上用户剪贴板里的内容。不碰用户的应用、用户的 Mark 与 ~/Mark。
 //        验收包删掉 mark:// 链接的登记再签名，不跟用户的 Mark 抢链接；也不 open mark:// 链接（会交给用户的 Mark）。
@@ -19,6 +21,7 @@ const OUT = "/tmp/mark-proof";
 const FIX = `${OUT}/Fixture.app`;
 const PROBE = process.env.MARK_PROBE ?? `${OUT}/out/MarkProbe.app/Contents/MacOS/MarkProbe`; // 可换成别的验收包（比如修之前的）
 const build = !process.argv.includes("--no-build");
+const watchdogOnly = process.argv.includes("--watchdog"); // 只验看门狗（十五、十六），十几秒跑完
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failed = 0;
 let aborted = false;
@@ -118,6 +121,7 @@ drive("check");
 // 从这一刻起看着用户：之后任何真人键鼠都会让下一步中止
 fs.writeFileSync(`${OUT}/last-post`, String(Date.now() / 1000));
 let fixture, probe;
+let dragging = null; // 分步拖把手时按着的鼠标键：中途出错或中止就在这里松开
 try {
   execFileSync("open", ["-n", "--stdout", `${OUT}/fixture.log`, "--stderr", `${OUT}/fixture.log`, FIX]);
   const ready = await until(() => lines(`${OUT}/fixture.log`).find((l) => l.startsWith("FIXTURE ready")), "夹具启动");
@@ -139,10 +143,16 @@ try {
   drive("focus", bx + bw * 0.85, by + bh * 0.85);
   await until(front, "夹具成为前台");
   pass("夹具在前台");
-  const log = fs.openSync(`${OUT}/probe.log`, "w");
-  probe = spawn(PROBE, [], { stdio: ["ignore", log, log], detached: false });
-  env.PROBE_PID = String(probe.pid);
-  await until(() => last("picking")?.on, "验收用的 Mark 开始拾取", 10000);
+  // 启动验收用的 Mark（看门狗退出它之后再启动一次，日志接着写）。
+  // MARK_WATCHDOG_TEST：让「堵住主线程」的验收钩子生效（正式的 Mark 没有这个环境变量，钩子什么都不做）
+  async function launchProbe(flag = "w") {
+    const n0 = mark();
+    const log = fs.openSync(`${OUT}/probe.log`, flag);
+    probe = spawn(PROBE, [], { stdio: ["ignore", log, log], detached: false, env: { ...process.env, MARK_WATCHDOG_TEST: "1" } });
+    env.PROBE_PID = String(probe.pid);
+    await until(after(flag === "w" ? 0 : n0, "picking", (p) => p.on), "验收用的 Mark 开始拾取", 10000);
+  }
+  await launchProbe();
   check(front(), "开始拾取后前台仍是夹具");
   const keys0 = keysToFixture();
   // 再开始拾取：点把手上的「标注」，和用户一样
@@ -161,8 +171,12 @@ try {
     await sleep(300);
   }
 
+  // 夹具挪没挪过（拍改后图那一步把它挪了 40×30）；--watchdog 时只验看门狗，夹具没挪
+  let D = { x: 0, y: 0 };
+  let n = 0;
+  if (!watchdogOnly) {
   // ---- 一：悬停。指针移到夹具的按钮上，高亮的是按钮 ----
-  let n = mark();
+  n = mark();
   drive("move", BUTTON.x - 40, BUTTON.y - 30, "wait", 120, "move", BUTTON.x, BUTTON.y);
   const hov = await until(after(n, "hovered", (p) => p.role === "AXButton"), "悬停高亮按钮");
   check(/夹具按钮/.test(hov.label ?? ""), `悬停高亮的是按钮（${hov.label}）`);
@@ -207,11 +221,15 @@ try {
   check(keysToFixture() === keys0, "按键没有漏给夹具");
   check(front(), "打字时前台仍是夹具");
   drive("key", "return");
-  await until(after(n, "saved", (p) => p.item.say === "夹具区域ok" && p.item.shots.length === 2), "回车记下并切图", 10000);
+  await until(after(n, "saved", (p) => p.item.say === "夹具区域ok" && p.item.overview && p.item.shots.length === 1), "回车记下并切图", 10000);
   pass("回车记下并切图");
-  const saved = await until(after(n, "saved", (p) => p.item.say === "夹具区域ok" && p.item.shots.length === 2 && p.item.text), "补写框里的字", 30000);
-  const shots = saved.item.shots.map((s) => `${saved.path}/${s}`);
-  check(saved.item.shots[0].endsWith("-context.png") && saved.item.shots[1].endsWith("-crop.png"), "两张图：全貌在前、局部在后");
+  const saved = await until(after(n, "saved", (p) => p.item.say === "夹具区域ok" && p.item.overview && p.item.shots.length === 1 && p.item.text), "补写框里的字", 30000);
+  // 同一扇窗口一张全貌图（shots/overview-k.png，上面画编号框），框得小的另有细节图 NNN-crop.png
+  const overviewPath = `${saved.path}/shots/overview-${saved.item.overview.k}.png`;
+  await until(() => fs.existsSync(overviewPath), "全貌图写好", 10000);
+  const shots = [overviewPath, `${saved.path}/${saved.item.shots[0]}`];
+  check(saved.item.shots[0].endsWith("-crop.png"), "框得小，另有细节图");
+  check(saved.item.overview.area.w === win.w && saved.item.overview.area.h === win.h, `全貌图盖住整扇夹具窗口（${JSON.stringify(saved.item.overview.area)}）`);
   check(/夹具/.test(saved.item.place ?? ""), `位置说明：${saved.item.place}`);
   check(/FIXTURE/.test(saved.item.text ?? ""), `框里的字：${JSON.stringify(saved.item.text)}`);
   const [context, crop] = shots.map((f) => drive("inspect", f));
@@ -454,7 +472,7 @@ try {
   drive("type", "面板ok");
   await until(() => last("say")?.text === "面板ok", "打的字进了输入框");
   drive("key", "return");
-  const selfSaved = await until(after(n, "saved", (p) => p.item.say === "面板ok" && p.item.shots?.length === 2), "记下并切图", 10000);
+  const selfSaved = await until(after(n, "saved", (p) => p.item.say === "面板ok" && p.item.overview), "记下并切图", 10000);
   check(selfSaved.item.intent === "change-software", "记为改 Mark 本身");
   check(selfSaved.item.target.app.pid > 0, `记下 Mark 的真实进程号（${selfSaved.item.target.app.pid}）`);
   check(!!selfSaved.item.point || selfSaved.item.target.chain[0].frame.w < panel.w * 0.9, "选中整块面板时另记点下处");
@@ -464,12 +482,15 @@ try {
   // 屏上的面板（拾取已退，没有罩子）与冻结的全貌图比：应是同一块
   const panelWin = selfSaved.item.target.window.frame;
   screenshot("s9-panel", panelWin);
-  const contextPath = `${selfSaved.path}/${selfSaved.item.shots[0]}`;
+  // 那扇窗口的底图（没画编号框的全貌）
+  const contextPath = `${selfSaved.path}/shots/window-${selfSaved.item.overview.k}.png`;
+  await until(() => fs.existsSync(contextPath), "面板的底图写好", 10000);
   const same = stat(drive("compare", contextPath, `${OUT}/s9-panel.png`)).diff;
   check(same < 30, `全貌图里是面板本身，不是它后面的窗口（平均差 ${same}）`);
   // 截到的是面板后面的东西（可能是用户的窗口）：两张图都不留
   if (same >= 30) {
-    for (const f of selfSaved.item.shots) fs.rmSync(`${selfSaved.path}/${f}`, { force: true });
+    for (const f of [...selfSaved.item.shots, `shots/window-${selfSaved.item.overview.k}.png`, `shots/overview-${selfSaved.item.overview.k}.png`])
+      fs.rmSync(`${selfSaved.path}/${f}`, { force: true });
     fs.rmSync(`${OUT}/s9-panel.png`, { force: true });
   }
   drive("press", "history");
@@ -494,7 +515,7 @@ try {
   console.log("   拍改后图", JSON.stringify(shotsOf.map((p) => ({ title: p.title, found: p.found, pixels: p.pixels }))));
   const areaShot = shotsOf.find((p) => p.dest.endsWith(`${saved.item.n.toString().padStart(3, "0")}-after.png`));
   check(areaShot?.found === true, "区域那条按标题找回了夹具窗口");
-  const beforePath = `${saved.path}/${saved.item.shots[1]}`;
+  const beforePath = `${saved.path}/${saved.item.shots[0]}`;
   const afterPath = areaShot?.dest ?? "";
   const [bi, ai] = [drive("inspect", beforePath), drive("inspect", afterPath)];
   console.log("   改前", bi.split("\n")[0], "\n   改后", ai.split("\n")[0]);
@@ -532,11 +553,226 @@ try {
   check(!!axBox(`after-missing-${saved.item.n}`), "面板里那条写明改后图没拍成");
   if (axBox(`after-missing-${saved.item.n}`)) screenshot("s10-missing", grow(axBox("library") ?? axBox(`after-missing-${saved.item.n}`), 4));
   drive("key", "esc");
+  await sleep(500);
+  // 夹具标题改回来（再点一次挪过之后的「慢识字」），之后的步骤都按挪过的位置点
+  D = { x: 40, y: 30 };
+  drive("click", SLOW.x + D.x, SLOW.y + D.y);
+  await until(() => lines(`${OUT}/fixture.log`).filter((l) => l.startsWith("FIXTURE title")).at(-1)?.includes("慢识字") === false, "夹具标题改回来");
+  const BTN = { x: BUTTON.x + D.x, y: BUTTON.y + D.y };
+  const LEFT_KEY = { x: bx + 490 + D.x, y: by + 28 + 240 + D.y }; // 「左键」
+  const FIELD = { x: bx + 260 + D.x, y: by + 28 + 326 + D.y }; // 文本框
+
+  // ---- 十一：⇧ 单击合成一条。点按钮，再按着 ⇧ 点「左键」：草稿里是两个元素，写字回车记成一条 ----
+  await restart("再开始拾取（合成一条）");
+  n = mark();
+  drive("click", BTN.x, BTN.y);
+  await until(after(n, "draft", (p) => p.open && p.kind === "element"), "点按钮选中");
+  drive("shiftclick", LEFT_KEY.x, LEFT_KEY.y);
+  const group = await until(after(n, "draft", (p) => p.open && p.parts === 2), "⇧ 单击后草稿里有两个元素");
+  check(group.rect.w > 300, `合成一条的范围包住两个元素（${JSON.stringify(group.rect)}）`);
+  await sleep(400);
+  screenshot("s11-group", grow(union(group.rect, group.composer), 24));
+  drive("type", "两个都改成圆角");
+  await until(() => last("say")?.text === "两个都改成圆角", "合成一条的字");
+  drive("key", "return");
+  const grouped = await until(after(n, "saved", (p) => p.item.say === "两个都改成圆角"), "合成一条记下", 10000);
+  const labels = (grouped.item.targets ?? []).map((t) => t.chain[0]?.label);
+  check(labels.length === 2, `记下的这条有两个元素（${labels.join("、")}）`);
+
+  // ---- 十二：⌘ 拖动。从按钮拖到文本框：草稿带箭头（挪到哪、挪到谁上），空着回车也能记 ----
+  await until(() => last("picking")?.on && !last("draft")?.open, "仍在拾取");
+  n = mark();
+  drive("cmddrag", BTN.x, BTN.y, FIELD.x, FIELD.y);
+  const mv = await until(after(n, "draft", (p) => p.open && !!p.move), "⌘ 拖动后出现带箭头的草稿");
+  check(Math.abs(mv.move.to.x - Math.round(FIELD.x)) <= 1 && Math.abs(mv.move.to.y - Math.round(FIELD.y)) <= 1, `箭头指到松手处（${JSON.stringify(mv.move.to)}）`);
+  check(mv.target === "MarkFixture" && mv.kind === "element" && mv.rect.w < 260, `挪的是夹具里的按钮（${JSON.stringify(mv.rect)}）`);
+  console.log("   挪到谁上面", mv.move.onto);
+  await sleep(400);
+  screenshot("s12-move", grow(union(union(mv.rect, mv.composer), { x: FIELD.x - 40, y: FIELD.y - 20, w: 80, h: 40 }), 24));
+  drive("key", "return");
+  const movedItem = await until(after(n, "saved", (p) => !!p.item.moveTo), "空着回车记下挪动", 10000);
+  check(movedItem.item.say === "把它挪到箭头指的地方", `空着回车写上默认的话（${movedItem.item.say}）`);
+  drive("key", "esc");
+  await until(after(n, "picking", (p) => !p.on), "Esc 退出拾取");
+
+  // ---- 十三：按住说话。指针停在按钮上，单独按住 ⌃ 约 0.9 秒再松开：先选中按钮，听到的字进输入框，回车记下 ----
+  // （听写用替身给固定一句，不开麦克风；键是真的：系统的修饰键状态）
+  await restart("再开始拾取（按住说话）");
+  drive("move", BTN.x - 30, BTN.y, "wait", 120, "move", BTN.x, BTN.y);
+  await sleep(300);
+  n = mark();
+  drive("ctrl", "down", "wait", 900, "ctrl", "up");
+  await until(after(n, "stopListening"), "松开 ⌃ 停止听写");
+  check(since(n, "pushKey").some((p) => p.held && p.alone), "读到 ⌃ 单独按住");
+  check(since(n, "listen").length === 1, "按住一次只开始听一次");
+  check(since(n, "talk").some((p) => p.listening), "输入框上方显示正在听");
+  const spoken = await until(() => (last("say")?.text === "把按钮改成蓝色" ? last("say") : null), "听到的字进了输入框");
+  check(!!spoken && last("draft")?.kind === "element", "没有草稿时先选中指针下的按钮再听");
+  drive("key", "return");
+  await until(after(n, "saved", (p) => p.item.say === "把按钮改成蓝色"), "说的那句记下", 10000);
+  pass("说的那句记下");
+  drive("key", "esc");
+  await until(after(n, "picking", (p) => !p.on), "Esc 退出拾取");
+  await sleep(400);
+
+  // ---- 十四：拖把手。连拍只画夹具与验收用的 Mark（别的应用不进图）：
+  // 从展开的把手起拖按弹簧收起；横着越过展开朝向的分界只跳一次（分界上抖不再跳），外框始终跟手；
+  // 拖近右边、下边、右下角被吸过去变细条；在角上松手，落成角上的细条 ----
+  drive("hoverid", "pick");
+  await until(() => {
+    const h = axBox("handle");
+    return h && h.w > 200 && axBox("grip");
+  }, "悬停后把手展开", 3000);
+  const grip = axBox("grip");
+  const G = { x: Math.round(grip.x + grip.w / 2), y: Math.round(grip.y + grip.h / 2) };
+  const P1 = { x: G.x + 8, y: G.y + 40 };
+  n = mark();
+  dragging = P1;
+  drive("down", G.x, G.y, "dragto", G.x + 4, G.y + 20, "dragto", P1.x, P1.y, "frames", G.x - 40, G.y - 40, 340, 160, 10, `${OUT}/s14-fold`);
+  await until(() => since(n, "ghost").some((g) => g.fold === undefined || g.fold >= 1), "影子收起", 3000);
+  const folds = since(n, "ghost").map((g) => g.fold).filter((f) => f !== undefined && f > 0.02 && f < 0.98);
+  check(folds.length >= 3, `收起有中间态（${folds.length} 个：${folds.slice(0, 6).map((f) => f.toFixed(2)).join(" ")}…）`);
+  const g1 = last("ghost");
+  const grab = { x: P1.x - g1.x, y: P1.y - g1.y };
+  console.log("   指针在影子里的位置", grab, "影子", g1.w, "×", g1.h, g1.side);
+  // 影子的左上角放到 (x, y) 时指针该在哪
+  const ptr = (x, y) => [Math.round(x + grab.x), Math.round(y + grab.y)];
+  const glide = (from, to, steps) => {
+    const out = [];
+    for (let i = 1; i <= steps; i++) out.push("dragto", ...ptr(from.x + ((to.x - from.x) * i) / steps, from.y + ((to.y - from.y) * i) / steps), "wait", 16);
+    return out;
+  };
+  const desk = last("screens").list[0].visible;
+  const right = desk.x + desk.w,
+    bottom = desk.y + desk.h;
+  const Y = 420;
+  const cross = right - 12 - 255; // 影子左上角过了它，右边放不下展开（OPEN.w 255，边距 12），展开朝左
+  const from = { x: g1.x, y: g1.y };
+  const near = { x: cross - 30, y: Y };
+  const over = { x: cross + 40, y: Y };
+  const n2 = mark();
+  const sent = [];
+  const plan = [
+    ...glide(from, { x: from.x, y: Y }, 16),
+    ...glide({ x: from.x, y: Y }, near, 24),
+    "wait",
+    300,
+    ...glide(near, over, 3),
+    "frames",
+    cross - 80,
+    Y - 40,
+    260,
+    g1.h + 80,
+    12,
+    `${OUT}/s14-hop`,
+  ];
+  // 分界附近来回抖（±10pt，不越过回到朝右要多空出的那段）
+  let s2 = 11;
+  const jig = () => ((s2 = (s2 * 48271) % 2147483647) / 2147483647) * 20 - 10;
+  for (let i = 0; i < 12; i++) plan.push("dragto", ...ptr(cross + 6 + jig(), Y), "wait", 24);
+  const edgeR = { x: right - g1.w - 12, y: Y };
+  const edgeB = { x: cross + 10, y: bottom - g1.h - 12 };
+  const corner = { x: right - g1.w - 12, y: bottom - g1.h - 12 };
+  plan.push(...glide({ x: cross + 6, y: Y }, edgeR, 10), "wait", 200, "frames", right - 170, Y - 40, 170, g1.h + 80, 2, `${OUT}/s14-right`);
+  plan.push(...glide(edgeR, edgeB, 16), "wait", 200, "frames", edgeB.x - 60, bottom - 120, 200, 120, 2, `${OUT}/s14-bottom`);
+  plan.push(...glide(edgeB, corner, 10), "wait", 200, "frames", right - 200, bottom - 120, 200, 120, 2, `${OUT}/s14-corner`);
+  for (let i = 0; i < plan.length; i++) if (plan[i] === "dragto") sent.push({ x: plan[i + 1], y: plan[i + 2] });
+  plan.push("up", ...ptr(corner.x, corner.y));
+  drive(...plan);
+  dragging = null;
+  const ghosts = since(n2, "ghost");
+  // 越过分界那段（被吸之前）：朝向只换一次；没被吸时外框的位置就是指针减去按下时的偏移（零误差）
+  const firstPull = ghosts.findIndex((g) => g.pull);
+  const free = (firstPull < 0 ? ghosts : ghosts.slice(0, firstPull)).filter((g) => g.fold === undefined);
+  const sides = free.map((g) => g.side).filter((s, i, a) => i === 0 || s !== a[i - 1]);
+  check(sides.join(">") === "right>left", `横着越过分界只换一次朝向（${sides.join(" > ")}）`);
+  const errs = free.map((g) => Math.min(...sent.map((p) => Math.hypot(g.x + grab.x - p.x, g.y + grab.y - p.y))));
+  const worst = Math.max(...errs);
+  check(worst < 0.5, `没被吸时影子外框跟手（${free.length} 帧，最大偏差 ${worst.toFixed(2)}pt）`);
+  const pulls = ghosts.filter((g) => g.pull);
+  check(pulls.some((g) => g.pull.edge === "right" && !g.pull.corner && g.pull.e > 0.2 && g.pull.e < 0.99), "拖近右边被吸过去一部分");
+  check(pulls.some((g) => g.pull.edge === "bottom" && !g.pull.corner && g.pull.e > 0.2), "拖近下边被吸过去");
+  check(pulls.some((g) => g.pull.corner), "拖近右下角在角上被吸");
+  const land = await until(after(n2, "landing"), "松手后落定", 3000);
+  console.log("   落定", JSON.stringify(land.to));
+  check(!!land.to.edge && !!land.to.corner, `在角上松手落成角上的细条（${land.to.edge} / ${land.to.corner}）`);
+  await sleep(900);
+  drive("frames", right - 200, bottom - 120, 200, 120, 1, `${OUT}/s14-tab`);
+  const tab = axBox("tab");
+  check(!!tab && Math.abs(tab.x + tab.w - right) < 2 && Math.abs(tab.y + tab.h - bottom) < 2, `细条贴在右下角（${JSON.stringify(tab)}）`);
   check(keysToFixture() === keys0, "整个过程没有按键漏给夹具");
+  }
+
+  // ---- 十五：看门狗（界面停摆一会儿）。界面线程忙 3 秒、不再报平安：系统层 1.5 秒后收起拾取层，键鼠回到夹具；
+  // 忙完之后界面得知被救过，退出拾取，接着能用 ----
+  const titled = () => lines(`${OUT}/fixture.log`).filter((l) => l.startsWith("FIXTURE title")).at(-1) ?? "";
+  if (last("picking")?.on) {
+    drive("key", "esc");
+    await until(() => !last("picking")?.on, "先退出启动时自动开始的拾取");
+  }
+  await restart("再开始拾取（看门狗：界面停摆）");
+  check(drive("overlay").includes("up"), "拾取层盖着屏幕");
+  n = mark();
+  const hungAt = Date.now();
+  drive("key", "hangshort");
+  await until(() => drive("overlay").includes("down"), "界面停摆后拾取层被收起", 5000);
+  const freed = Date.now() - hungAt;
+  check(freed < 3000, `界面停摆 ${freed}ms 后拾取层收起`);
+  const keysBefore = keysToFixture();
+  drive("click", SLOW.x + D.x, SLOW.y + D.y);
+  await until(() => titled().includes("慢识字"), "停摆中点击到了夹具", 2000);
+  pass(`停摆中点击到了夹具（停摆后 ${Date.now() - hungAt}ms）`);
+  drive("key", "a");
+  await until(() => keysToFixture() > keysBefore, "停摆中按键到了夹具", 2000);
+  pass(`停摆中按键到了夹具（停摆后 ${Date.now() - hungAt}ms）`);
+  check(!since(n, "hangOver").length, "以上都发生在界面线程还在忙的时候");
+  await until(after(n, "rescued"), "界面忙完得知被救过", 10000);
+  await until(after(n, "picking", (p) => !p.on), "被救后退出拾取", 3000);
+  pass("界面忙完得知被救过，退出拾取");
+  drive("click", SLOW.x + D.x, SLOW.y + D.y);
+  await until(() => !titled().includes("慢识字"), "夹具标题改回来");
+  await restart("被救之后照常开始拾取");
+  check(drive("overlay").includes("up"), "被救之后拾取层照常盖上");
+
+  // ---- 十六：看门狗（主线程卡住）。主线程堵 4 秒：看门狗记日志、退出进程，拾取层随之消失，键鼠回到夹具 ----
+  const blockedAt = Date.now();
+  drive("key", "block");
+  await until(() => probe.exitCode !== null, "看门狗退出验收用的 Mark", 8000);
+  const exited = Date.now() - blockedAt;
+  check(probe.exitCode === 70, `看门狗退出进程（退出码 ${probe.exitCode}）`);
+  check(exited < 4000, `主线程卡住 ${exited}ms 后进程退出`);
+  check(drive("overlay").includes("down"), "拾取层随进程消失");
+  check(lines(`${OUT}/probe.log`).some((l) => l.includes("mark-os watchdog:") && l.includes("退出进程")), "看门狗记了为什么退出");
+  drive("click", SLOW.x + D.x, SLOW.y + D.y);
+  await until(() => titled().includes("慢识字"), "退出后点击到了夹具", 2000);
+  pass(`进程退出后点击到了夹具（卡住后 ${Date.now() - blockedAt}ms）`);
+  drive("click", SLOW.x + D.x, SLOW.y + D.y);
+  await until(() => !titled().includes("慢识字"), "夹具标题改回来");
+
+  // ---- 十七：看门狗（界面一直不回来）。再启动一次，界面线程忙 6 秒：1.5 秒后收起拾取层、键鼠回到夹具；
+  // 收起后 3 秒界面仍不报，退出进程 ----
+  await launchProbe("a");
+  n = mark();
+  const deadAt = Date.now();
+  drive("key", "hang");
+  await until(() => drive("overlay").includes("down"), "界面停摆后拾取层被收起", 5000);
+  check(Date.now() - deadAt < 3000, `界面停摆 ${Date.now() - deadAt}ms 后拾取层收起`);
+  drive("click", SLOW.x + D.x, SLOW.y + D.y);
+  await until(() => titled().includes("慢识字"), "停摆中点击到了夹具", 2000);
+  pass("停摆中点击到了夹具");
+  await until(() => probe.exitCode !== null, "界面一直不回来，看门狗退出进程", 8000);
+  check(probe.exitCode === 70 && !since(n, "hangOver").length, `界面没忙完就退出了进程（退出码 ${probe.exitCode}，停摆后 ${Date.now() - deadAt}ms）`);
+  drive("click", SLOW.x + D.x, SLOW.y + D.y);
+  await until(() => !titled().includes("慢识字"), "夹具标题改回来");
 } catch (e) {
   if (e instanceof Aborted) aborted = true;
   else fail(e instanceof Error ? e.message : String(e));
 } finally {
+  if (dragging) {
+    try {
+      execFileSync(`${OUT}/drive`, ["release", String(dragging.x), String(dragging.y)], { env });
+    } catch {}
+  }
   if (probe) probe.kill("SIGTERM");
   if (fixture) {
     try {

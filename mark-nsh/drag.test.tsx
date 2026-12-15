@@ -70,7 +70,8 @@ async function dragSteps(app: App, steps: { x: number; y: number }[]) {
   await app.wait(LAND);
   return { start, errors, pulls, commits };
 }
-function report(name: string, r: { errors: number[]; pulls: number[]; commits: number[] }, app: App) {
+// hops：这次拖动里换了几次展开朝向。换边那一步把笔与抓手的关键帧交给原生，负载高时可能多一次提交；其余每步至多一次
+function report(name: string, r: { errors: number[]; pulls: number[]; commits: number[] }, app: App, hops = 0) {
   const trace = JSON.parse(app.storage()["mark.trace"] ?? "[]") as { cost: number }[];
   const cost = Math.max(...trace.map((s) => s.cost));
   console.log(
@@ -79,7 +80,8 @@ function report(name: string, r: { errors: number[]; pulls: number[]; commits: n
   );
   expect(Math.max(...r.errors)).toBe(0);
   if (r.pulls.length) expect(Math.max(...r.pulls)).toBeLessThanOrEqual(MAGNET);
-  expect(Math.max(...r.commits)).toBeLessThanOrEqual(1);
+  expect(r.commits.filter((c) => c > 1).length).toBeLessThanOrEqual(hops);
+  expect(Math.max(...r.commits)).toBeLessThanOrEqual(hops ? 2 : 1);
 }
 
 test("拖动逐帧跟手：慢拖、快拖都没有跳动，松手后落在指针处", async () => {
@@ -229,11 +231,11 @@ test("越过展开朝向的分界：笔与抓手只跳一次，外框照旧零�
   const across = Array.from({ length: 24 }, (_, i) => ({ x: fits - 120 + i * 10 - START.x, y }));
   const jitter = Array.from({ length: 12 }, (_, i) => ({ x: fits + (i % 2 ? 10 : -10) - START.x, y }));
   const r = await dragSteps(app, [...across, ...jitter]);
-  report("越过分界并在分界上抖", r, app);
+  report("越过分界并在分界上抖", r, app, 1);
   expect(app.storage()["mark.hops"]).toBe("1");
   // 落定沿用影子的朝向（朝左）：再起拖时从朝左开始，拖回去越过滞后带才换回朝右
   const back = await dragSteps(app, Array.from({ length: 16 }, (_, i) => ({ x: -i * 16, y: 0 })));
-  report("拖回去", back, app);
+  report("拖回去", back, app, 1);
   expect(app.storage()["mark.hops"]).toBe("1"); // 这一次拖动里换了一次边
 });
 

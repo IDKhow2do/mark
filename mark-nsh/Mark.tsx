@@ -1,9 +1,9 @@
 /**
- * [INPUT]: 依赖 Stage / Handle / Library / Review 四类窗口，pick 的开始与退出，talk 的读键开关，dock 的恢复，importer 的旧数据迁移，
+ * [INPUT]: 依赖 Stage / Handle / Library / Review 四类窗口，pick 的开始与退出，talk 的读键开关，guard 的看门狗报平安，dock 的恢复，importer 的旧数据迁移，
  *           projects 的当前项目与搬家后的路径更新，system 的 migrateRoot（旧根目录搬到 ~/Mark），ui 的提示，design 的纸面，NSH 的 mount、keymap 与 nsh/desktop 的托盘、全局快捷键。
  * [OUTPUT]: 提供 Mark（全部窗口的根，Probe 在外面再包一层）、launch(root, { global, shortcut })：挂载全部窗口，绑定 Esc、↑↓、⌘Z（撤销这次刚记下的一条，Windows 为 Ctrl+Z）、
  *           ⌘V（文件夹页粘贴图片）与 ⌥⌘M（Windows 为 Ctrl+Alt+M，开着的面板留着），
- *           接 mark://reshoot 链接（after 的 openLink：拍改后图），拾取中另注册系统级 Esc（退出即注销）并读按住说话的键（talk），global 为 false 时不注册系统级快捷键，shortcut 为 false 时只不注册 ⌥⌘M；设置菜单栏图标，完成启动（先把旧的 ~/Documents/Mark 搬到 ~/Mark，提示一次）。另供 ToastChip、toastAt 给预览铺用。
+ *           接 mark://reshoot 链接（after 的 openLink：拍改后图），拾取中另注册系统级 Esc（退出即注销）并读按住说话的键（talk），盖满整屏的层开着时向系统层的看门狗报平安（guard），global 为 false 时不注册系统级快捷键，shortcut 为 false 时只不注册 ⌥⌘M；设置菜单栏图标，完成启动（先把旧的 ~/Documents/Mark 搬到 ~/Mark，提示一次）。另供 ToastChip、toastAt 给预览铺用。
  * [POS]: Mark 的装配点。App.tsx 与 Preview.tsx 只差在用哪一个系统层，二者都调用这里。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
@@ -18,6 +18,7 @@ import { importLegacy } from "./importer";
 import { escapeLibrary, LibraryWindow, pasteIntoFolder } from "./Library";
 import { escapeReview, ReviewWindow } from "./Review";
 import { picking, start, step, stop, undo } from "./pick";
+import { guardOverlay } from "./guard";
 import { loadCurrent, refresh, rootMoved } from "./projects";
 import { Stages } from "./Stage";
 import { unwatchTalk, watchTalk } from "./talk";
@@ -163,6 +164,7 @@ export function launch(root: () => JSX.Element = Mark, options: { global?: boole
   keymap.bind(UNDO, undo, { scope: "app", when: "notEditing" });
   if (options.global !== false) escapeWhilePicking();
   talkWhilePicking();
+  guardOverlay();
   if (options.global !== false && options.shortcut !== false)
     void GlobalShortcut.register(SHORTCUT, shortcut)
       .then((ok) => {

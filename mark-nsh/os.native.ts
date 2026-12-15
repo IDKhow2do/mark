@@ -40,4 +40,5 @@ export const osAsync: MarkOSAsync = {
   listen: (langs) => typed.listenAsync(langs),
   stopListening: () => typed.stopListeningAsync(),
   reshoot: (spec) => typed.reshootAsync(spec),
+  chooseFolder: (start) => typed.chooseFolderAsync(start),
 };

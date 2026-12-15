@@ -1,6 +1,6 @@
 // [INPUT]: 依赖 serde 的序列化；开启 nsh 特性时依赖 nsh-core 的 JsObject / PropEnum 派生。
 // [OUTPUT]: 提供 Point、Rect、Element、App、Window、Display、Target、Shot、Size、CaptureOptions、Keep、Kept、Overview、OverviewMark、OverviewRef、MoveTo、TextRead、TextSource、Line、Permissions、
-//           PushKey、Heard、PermissionKind、Project、Item、ItemKind、Draft、RootMove，与 os.ts 的同名类型一一对应；is_host_name 与 App::named（通用宿主改用认得的名字）。
+//           PushKey、Heard、PermissionKind、Project、Item、ItemKind、Draft、RootMove、Moved / Left（换根目录时搬组的结果），与 os.ts 的同名类型一一对应；is_host_name 与 App::named（通用宿主改用认得的名字）。
 // [POS]: 在 mark-os 中定义跨平台数据形状。fs、mac、win 与 lib 都只用这里的类型。
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 //
@@ -174,6 +174,22 @@ pub struct Target {
 pub struct RootMove {
     pub from: String,
     pub to: String,
+}
+
+/// 换根目录时把原来的组搬过去的结果：搬成的组名，与留在原处的组（名字与原因）。
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(JsObject))]
+pub struct Moved {
+    pub moved: Vec<String>,
+    pub left: Vec<Left>,
+}
+
+/// 没搬的一组：名字与一句原因。
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(JsObject))]
+pub struct Left {
+    pub name: String,
+    pub why: String,
 }
 
 /// 截图的落盘结果。pixels 为实际像素。
