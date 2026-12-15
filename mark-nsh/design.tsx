@@ -120,6 +120,8 @@ export const INK = {
   badge: [10, 13, 16, 20],
   cells: [6, 9, 13, 18],
   recent: 5,
+  // 不挑颜色时，每画一笔换下一个：朱红、蓝、赭黄、绿、墨蓝（colors 里的下标，相邻的对比开）
+  rotation: [0, 6, 3, 4, 7],
   // 自选颜色的取色器：色块（饱和 × 明度）高、色相条高、拖动处的圈
   picker: { square: 96, hue: 12, ring: 10 },
   marker: 4,

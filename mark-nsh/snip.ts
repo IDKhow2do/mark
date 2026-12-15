@@ -4,7 +4,7 @@
  *           ui 的 notify，NSH signal。
  * [OUTPUT]: 提供截图的状态与动作：session（这次截图：哪块屏、截下的 Snap、暂存目录）、snipping、sel（选区）、hoverRect（还没选时悬停吸附的窗口或控件）、
  *           shapes / drawing / typing（标注、正在画的一笔、正在打的字）、tool（手里的工具或橡皮擦，Pick）、styles / DEFAULT_STYLES / styleOf / setStyle（每个工具各记各的样式、颜色、粗细与实心）、
- *           recent（最近用过的颜色）、menu / toggleMenu（开着二级菜单的工具）、busy（正在导出）、keyTick（要回键盘）、
+ *           recent（最近用过的颜色）、autoColor（颜色轮换：不挑颜色时每画一笔换下一个预设色，跨截图接着换；挑过的工具这次不换）、menu / toggleMenu（开着二级菜单的工具）、busy（正在导出）、keyTick（要回键盘）、
  *           startSnip（pin 时为截图并钉住）/ closeSnip、snipHover / snipDown / snipDrag / snipUp（指针）、nudge（方向键挪选区，⇧ 十倍）、undoInk / redoInk、canUndo / canRedo、
  *           commitText、pickTool、pinNow（右键或中键直接钉：没选时钉悬停吸附的那块）、finish（复制 / 存进当前组 / 另存为 / 钉在屏上 / 批注：带画的图成为当前组里的一条区域批注，单击选的控件照原样记位置与标识，框的问选区正中，接着开输入框）、snipEscape、pixelSize（选区的像素尺寸），
  *           以及纯函数 handlesOf / handleAt / resizeBy / snapRect / clipTo（选区的把手、拖把手改大小、吸附到哪一级、夹进屏幕）。
@@ -57,6 +57,22 @@ export const DEFAULT_STYLES: Record<Tool, Style> = {
   mosaic: { kind: "mosaic", color: INK.colors[0]!, size: 1, fill: false },
 };
 export const styles = signal<Record<Tool, Style>>(DEFAULT_STYLES);
+// ---- 颜色轮换：不挑颜色时，每画好一笔就换下一个预设色（INK.rotation），下次截图接着往下换，不总是朱红 ----
+// 这次截图里自己挑过颜色的工具（点色块或自选）不跟着换；开新的截图时重新跟着换
+const ROTATION = INK.rotation.map((i) => INK.colors[i]!);
+let rotor = 0;
+const manual = new Set<Tool>();
+export const autoColor = () => ROTATION[rotor % ROTATION.length]!;
+function applyAuto() {
+  const next = { ...styles() };
+  for (const t of Object.keys(next) as Tool[]) if (!manual.has(t)) next[t] = { ...next[t], color: autoColor() };
+  styles.set(next);
+}
+function rotate(t: Tool) {
+  if (t === "mosaic" || manual.has(t)) return;
+  rotor++;
+  applyAuto();
+}
 // 最近用过的颜色（新的在前，至多 INK.recent 个，不重复），所有工具共用；存在 Storage 里，下次打开 Mark 还在
 export const recent = signal<string[]>([]);
 const COLORS_KEY = "mark.snip.colors";
@@ -178,6 +194,8 @@ export async function startSnip(options: { pin?: boolean } = {}) {
   const at = os().pointer();
   const screen = screenAt(screens(), at);
   reset();
+  manual.clear();
+  applyAuto();
   const mine: Session = { screen, snap: null, dir, pin: !!options.pin };
   session.set(mine);
   snipHover(at);
@@ -240,7 +258,7 @@ function change(next: Shape[], before = shapes()) {
   future.set([]);
   shapes.set(next);
 }
-const push = (s: Shape) => change([...shapes(), s]);
+const push = (s: Shape) => (change([...shapes(), s]), rotate(s.tool));
 // 编号接着同一类往下数（数字与字母各数各的）；擦掉中间的不回填
 function nextNumber(letter: boolean) {
   const same = shapes().filter((s) => s.tool === "number" && (s.kind === "letter") === letter);
@@ -402,6 +420,7 @@ export function pickHsv(c: Hsv) {
   const t = menu();
   if (!t || !picker()) return;
   picker.set(c);
+  manual.add(t);
   styles.set({ ...styles(), [t]: { ...styles()[t], color: hexOf(c) } });
 }
 // 在十六进制框里回车：认得就用上并收起取色器，认不得返回 false（框里标红，接着改）
@@ -422,6 +441,7 @@ export function closePicker() {
 export function setStyle(t: Tool, patch: Partial<Style>) {
   if (patch.kind && !(KINDS[t] as readonly string[]).includes(patch.kind)) return;
   if (patch.color) picker.set(null); // 点了一个色块：取色器让位给它
+  if (patch.color) manual.add(t); // 自己挑了：这次截图里这个工具不再跟着换
   styles.set({ ...styles(), [t]: { ...styles()[t], ...patch } });
   if (patch.color) remember(patch.color);
 }

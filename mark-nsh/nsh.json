@@ -1,7 +1,7 @@
 {
   "name": "Mark",
   "id": "dev.stem.mark",
-  "version": "0.4.001",
+  "version": "0.4.002",
   "build": 6,
   "application": { "quitMode": "explicit" },
   "schemes": ["mark"],

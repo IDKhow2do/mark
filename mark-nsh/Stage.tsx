@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 pick 的拾取状态与动作（含粒度的 usefulLevels / crumbOf / showsCrumb）、ui 的「换粒度」提示、dock 的屏幕列表与拖动影子、geometry 的坐标换算、prompt 的元素名、
- *           design 的颜色与组件、Composer、Attachments 的看大图（ImageViewer，画在可见区里）、Handle 的 Pill、self 的 Origin、system 的 takeKeyboard、geometry 的 hintOnTop，NSH 的 Window、View、Text。
+ *           design 的颜色与组件、Composer、Attachments 的看大图（ImageViewer，画在可见区里）、Handle 的 Pill、self 的 Origin、system 的 takeKeyboard、ui 的 notify、geometry 的 hintOnTop，NSH 的 Window、View、Text 与 focusedWindow（写批注时键盘被别的应用抢走就拿回来）。
  * [OUTPUT]: 提供 Stages：每块显示器一扇全屏透明窗口，拾取时接指针，拖把手时只画影子；StageLayer 为单屏内容，预览直接铺用；
  *           WHISPER / whisperAt：框旁一句话的尺寸与位置（Probe 按它报位置）。
  * [POS]: Mark 的拾取层。只做本屏坐标与全局坐标的换算和绘制，判断都交给 pick.ts。
@@ -19,7 +19,7 @@
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 import { cleanup, computed, createAnimatedValue, createMotion, effect, platform, reduceMotion, signal, Text, untracked, View, type AnimatedValue } from "nsh";
-import { Window } from "nsh/desktop";
+import { focusedWindow, Window } from "nsh/desktop";
 import { Composer } from "./Composer";
 import { ImageViewer, viewing } from "./Attachments";
 import { alpha, Badge, C, ease, F, M, Notice, paper, physics, R, S, SP, T, VEIL } from "./design";
@@ -58,7 +58,7 @@ import {
 import { describe, elementName } from "./prompt";
 import { Origin } from "./self";
 import { os, osAsync } from "./system";
-import { STEP_TIP_TEXT, stepTip } from "./ui";
+import { notify, STEP_TIP_TEXT, stepTip } from "./ui";
 
 const WHEEL_STEP = 40; // 触控板累计这么多点才跳一级，鼠标滚轮一格一级
 
@@ -611,6 +611,18 @@ async function takeKeyboard(id: string, frame: Rect, d: Draft | null) {
   }
 }
 
+// 写批注时键盘被别的应用的窗口抢走（比如自动测试弹出来的窗口）：批注的目标在选中那一刻就定了，不会跟着变；
+// 只是键盘要拿回来，免得后面打的字和回车落到那扇窗里。拾取层盖满整块屏，人点不到别的应用，丢键盘不是人要的。
+// 等一下再看：键盘落在 Mark 自己的窗口上（看大图、审阅下拉、设置）就不抢；只在这条输入框还开着时拿回，说一句
+const RECLAIM_AFTER = 120;
+function reclaimKeyboard(id: string, frame: Rect, d: Draft) {
+  setTimeout(() => {
+    if (!picking() || draft() !== d || focusedWindow()) return;
+    notify("有窗口抢走了键盘，已拿回到输入框");
+    void takeKeyboard(id, frame, d);
+  }, RECLAIM_AFTER);
+}
+
 function StageWindow(p: { screen: Screen }) {
   const s = p.screen;
   const id = "stage-" + s.id;
@@ -638,6 +650,10 @@ function StageWindow(p: { screen: Screen }) {
       focusable
       closeOnBlur={false}
       closeOnEscape={false}
+      onFocusChange={(e) => {
+        const d = draft();
+        if (!e.focused && picking() && d && screenAt(screens(), center(d.rect)).id === s.id) reclaimKeyboard(id, s.frame, d);
+      }}
       closeOnPress={false}
       open={picking() || !!ghost() || !!landing()}
       pointerEvents={picking() ? "auto" : "none"}
