@@ -27,7 +27,7 @@ import { createMockOS } from "./os.mock";
 import { os, osAsync } from "./os.native";
 import { chosen, draft, hovered, nudge, picking, reading, say, selecting, start, textLines, textOn, whisper } from "./pick";
 import { focusedPin, pinRect, pins } from "./pin";
-import { busy, sel, session, shapes, tool } from "./snip";
+import { busy, menu, sel, session, shapes, tool } from "./snip";
 import { whisperAt } from "./Stage";
 import { talk } from "./talk";
 import { install } from "./system";
@@ -304,7 +304,7 @@ effect(() => {
 // 截图：开没开、截下的画面到没到、选区、工具、画了什么；钉图：每张的范围、缩放、透明度，拿着键盘的是哪张
 effect(() => {
   const s = session();
-  log("snip", s ? { on: true, snap: !!s.snap, sel: sel(), tool: tool(), shapes: shapes().map((x) => x.tool), busy: busy() } : { on: false });
+  log("snip", s ? { on: true, snap: !!s.snap, sel: sel(), tool: tool(), menu: menu(), shapes: shapes().map((x) => x.kind), busy: busy() } : { on: false });
 });
 effect(() => log("pins", { list: pins().map((p) => ({ id: p.id, rect: pinRect(p), at: p.at, zoom: p.zoom, opacity: p.opacity })), focused: focusedPin() }));
 

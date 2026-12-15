@@ -1,12 +1,12 @@
 /**
  * [INPUT]: 依赖 self 的 selfAt（Mark 自己的部件链）、system 的 osAsync()（悬停读屏、选区、识字，全在后台线程）
  *           与 os()（权限、指针）、scene 的现场冻结（catchScene / readScene / keepScene / dropScene）、
- *           projects 的 record / attachPaste / editSay / undoLast、prompt 的 placeOf 与 roleName、
+ *           projects 的 record / attachPaste / editSay / undoLast / addShots / pad、prompt 的 placeOf 与 roleName、
  *           geometry 的矩形工具、textsel 的选字规则、ui 的提示、面板与审阅下拉开关与「换粒度」提示看过，design 的时长，NSH signal。
  * [OUTPUT]: 提供 Draft、picking、textOn（文字开关）、access（有没有辅助功能授权）、hovered、box、draft、say、nudge（空回车的提醒）、pins、reading、
  *           adding（按着 ⇧：往开着的这一条里加元素）、groupable，
  *           whisper（框旁的一句话：正在识别、没读到字）、textLines（预读的屏上文字）、selecting（拖动中选中的字与每行高亮），
- *           以及 start、stop、toggleText、undo、hover、step（外框相同的几级一次跳过）、crumb / showsCrumb（换粒度后小签上露层级）、chosen、down、drag、up、save、needsWords、pasteShot、readArea、asArea、targetAt，
+ *           以及 start、stop、annotateShot（截图里点「批注」：截下的图当一条区域批注，直接开输入框）、toggleText、undo、hover、step（外框相同的几级一次跳过）、crumb / showsCrumb（换粒度后小签上露层级）、chosen、down、drag、up、save、needsWords、pasteShot、readArea、asArea、targetAt，
  *           和纯规则 stickiness（热区：不换、立刻换、停够再换）、usefulLevels / nextLevel（外框相同的几级算一级）、crumbOf（外一圈 › 这一圈 › 里一圈）。
  * [POS]: 拾取状态机。没有工具下拉，一套手势：单击选元素（↑↓ 或滚轮换粒度）、拖动框区域、⌥ 单击记位置、
  *        ⇧ 单击把元素加进开着的这一条（再点去掉）、⌘ 拖动从元素拉箭头到松手处（挪到这里，不写字也能记）；
@@ -27,7 +27,7 @@ import { M } from "./design";
 import { bound, center, contains, grow, intersects, MOVE, same, union } from "./geometry";
 import { partLetter } from "./overview";
 import type { Element, Item, MoveTo, Point, Rect, Target, TextLine, TextRead } from "./os";
-import { attachPaste, editSay, record, undoLast } from "./projects";
+import { addShots, attachPaste, editSay, pad, record, undoLast } from "./projects";
 import { placeOf, roleName } from "./prompt";
 import { catchScene, dropScene, keepScene, readElement, readScene, type Scene } from "./scene";
 import { selfAt } from "./self";
@@ -48,6 +48,9 @@ export type Draft = {
   images?: string[]; // 已附上的粘贴图片（shots/ 下的文件名）：输入框里一排缩略图
   targets?: Target[]; // ⇧ 单击合成一条的几个元素（两个以上）：rect 是它们的外框，target 是第一个
   moveTo?: MoveTo; // ⌘ 拖动：把这个元素挪到哪里
+  // 从截图来的一条：png 是导出的图（带画上去的标注），记下时存成这条的细节图；picture 是它在暂存目录里的一份，输入框里先给人看
+  png?: Uint8Array;
+  picture?: string;
 };
 // 屏上留下的编号：合成一条的每个元素各一个（label 如 3a）；挪动的一条带箭头的终点
 type Pin = { n: number; rect: Rect; kind: Draft["kind"]; label?: string; to?: Point };
@@ -129,6 +132,29 @@ export async function start(options: { text?: boolean; selection?: boolean; keep
     return;
   }
   if (!allowed.screen && options.text) notify("未开屏幕录制：先在原应用选中文字");
+}
+
+// 截图里点「批注」：截下的图（带画的标注）当作一条区域批注的图，直接开输入框（锚在选区上）。
+// 不写字也能记：画上去的框与箭头就是说明（记作「见图」）；Esc 连同这条一起丢掉（还没记下，不留空条）；回车记下后退出拾取
+export function annotateShot(d: Draft) {
+  if (picking()) stop();
+  epoch++;
+  reset();
+  pins.set([]);
+  textOn.set(false);
+  access.set(os().permissions().accessibility);
+  picking.set(true);
+  open(d);
+}
+const SHOT_SAY = "见图";
+async function keepShot(path: string, n: number, bytes: Uint8Array) {
+  const name = `shots/${pad(n)}-crop.png`;
+  try {
+    await osAsync().writePng(bytes, `${path}/${name}`);
+    addShots(path, n, [name]);
+  } catch (e) {
+    notify("截图没能存进这条" + (e instanceof Error && e.message ? " · " + e.message : ""));
+  }
 }
 
 // 一次 Esc：退出拾取，丢掉未确认的输入与它冻结的截图；已确认的早已写进项目文件夹
@@ -583,7 +609,7 @@ function commit(d: Draft): Draft["saved"] {
   const saved = record({
     ...(isMark(d.target) ? { intent: "change-software" as const } : {}),
     kind: d.kind,
-    say: say().trim(),
+    say: say().trim() || (d.png ? SHOT_SAY : ""),
     target: d.target,
     area: d.area,
     ...(d.point ? { point: d.point } : {}),
@@ -602,6 +628,7 @@ function commit(d: Draft): Draft["saved"] {
   pins.set([...pins(), ...marks]);
   // 文字只存原文不截图；没有屏幕录制权限时冻结不了，只记位置。切图在后台，界面不等
   if (d.scene) void keepScene(d.scene, project.path, item.n, d);
+  if (d.png) void keepShot(project.path, item.n, d.png);
   return { path: project.path, n: item.n };
 }
 // 合成一条的可搜文字：各元素上的字（界面树的值或名字），一行一个
@@ -611,7 +638,7 @@ function partsText(d: Draft) {
   return words.length ? words.join("\n") : undefined;
 }
 // 元素、区域与点要写一句话才记下（文字自带原文，粘贴过图的已经记下；挪动的箭头本身就是要求）
-export const needsWords = (d: Draft) => d.kind !== "text" && !d.saved && !d.moveTo;
+export const needsWords = (d: Draft) => d.kind !== "text" && !d.saved && !d.moveTo && !d.png;
 // 挪动没写字时记下的话
 const MOVE_SAY = "把它挪到箭头指的地方";
 // 没写字就回车：输入框的占位字换成「先写一句」并描朱红边；一打字（Composer）或换一条（open）就恢复
@@ -626,6 +653,8 @@ export function save() {
   else if (!commit(d)) return;
   draft.set(null);
   say.set("");
+  // 从截图来的：记下即回到原来的样子（不接着拾取）
+  if (d.png) stop();
 }
 // 在输入框里粘贴图片：这条现在就记下（已记下的接着附），图存成 shots/NNN-paste[-k].png，输入框留着接着写。
 // 返回存成的文件名（输入框据此在光标处插入「[图片 #k]」）；剪贴板里没有图片时为 null

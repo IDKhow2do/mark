@@ -42,7 +42,7 @@ import { describe } from "./prompt";
 import { cancelRoot, changeRoot, choosingFolder, rootAsk, rootPath, switchRoot, tilde, useAnyway, type RootAsk } from "./root";
 import { Origin, part } from "./self";
 import { os } from "./system";
-import { openSettings, prefs } from "./prefs";
+import { keyLabel, openSettings } from "./prefs";
 import { hasUpdate } from "./update";
 import { closeLibrary, library, notify, openLibrary, PREFS, UNDO } from "./ui";
 
@@ -246,7 +246,7 @@ function Settings() {
       <Separator />
       <View style={{ flexDirection: "row", alignItems: "center", gap: SP.s4 }}>
         <Label size={T.caption} color={C.meta} flex>
-          {`开始标注 ${keymap.label(prefs().start)} · 撤销 ${keymap.label(UNDO)}`}
+          {`开始标注 ${keyLabel("start") || "未设置"} · 撤销 ${keymap.label(UNDO)}`}
         </Label>
         <ToolButton id="openSettings" name="gear" label={`设置 ${keymap.label(PREFS)}`} tip action={openSettings} size={Z.iconSm + SP.s8} color={C.meta}>
           {hasUpdate() ? <Dot id="openSettings-dot" corner /> : null}

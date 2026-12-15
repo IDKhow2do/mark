@@ -5,7 +5,7 @@
  *           preview.seed = "none" 从空白开始（否则预置两个示例项目）；preview.selection 假装前台选中了这段字；
  *           preview.trace 记录拖动的逐步耗时；preview.clipboardImage 假装剪贴板里有一张图；preview.noAccess 假装没开辅助功能；
  *           preview.windowGone 拍改后图时示例窗口已关；preview.say 输入框一出现就写好这句（截图时不能打字）；preview.paste = N 写好之后再粘上 N 张图（替身剪贴板，截图时不能按 ⌘V）；preview.step 悬停一出现就变粗一级，之后每秒来回换一级（截图时不能按 ↑，小签上一直露着层级）；preview.talk 输入框一出现就摆出「正在听」（"error" 时摆出没授权）；preview.legacyRoot 项目还在旧的 ~/Documents/Mark（启动时搬家）；preview.folder 选文件夹时「用户」选的路径；preview.syncedDocuments 假装开着 iCloud「桌面与文稿」同步；preview.items = N 另建一组 N 条（看件数角标）；
- *           preview.saveAs 截图另存为时「用户」选的路径；截图的导出换成只有 PNG 头的替身（fakePng：无头里没有离屏画布），showcase 里截图层与钉图也铺在窗里；
+ *           preview.saveAs 截图另存为时「用户」选的路径；截图的导出换成只有 PNG 头的替身（fakePng：无头里没有离屏画布），收到的标注记在 Storage "mock.render"，showcase 里截图层与钉图也铺在窗里；
  *           preview.update 为 JSON，换上不联网的更新源替身（{version, notes, fail, steps}，fail 选一步出错；做过的步骤记在 Storage "mock.update"）；
  *           preview.permissions 为 JSON，假装这几项授权的现状（如 {"microphone":false}）；preview.settings 启动后打开设置窗口；
  *           开机启动换成替身：现状存在 Storage "mock.login"，preview.loginFails 时改不了（像开发版那样被系统拒绝）；preview.showcase = "1" 把把手、拾取层、面板、审阅下拉和提示铺在一扇 1280×800 的窗里，画在假桌面上，供截图。
@@ -313,7 +313,11 @@ async function preview() {
   });
   if (folder) mock.nextFolder(folder);
   if (saveTo) mock.nextSave(saveTo);
-  useRenderer(async (snap, sel) => fakePng(Math.round(sel.w * snap.scale), Math.round(sel.h * snap.scale)));
+  // 导出的替身：把收到的标注（工具、样式、颜色、粗细、实心）记进 Storage "mock.render"，测试据此核对导出带上了什么
+  useRenderer(async (snap, sel, shapes) => {
+    await Storage.setItem("mock.render", JSON.stringify(shapes.map(({ tool, kind, color, size, fill, text, n }) => ({ tool, kind, color, size, fill, text, n }))));
+    return fakePng(Math.round(sel.w * snap.scale), Math.round(sel.h * snap.scale));
+  });
   if (many) fill(mock, Number(many));
   install(mock);
   // 开机启动不碰真系统：现状记在 Storage，改不了时像系统那样拒绝

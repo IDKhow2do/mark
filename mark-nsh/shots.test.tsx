@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 依赖 nsh/test、Preview.tsx 的一窗预览（preview.showcase）与替身数据。
  * [OUTPUT]: 生成 shots/ 下各状态的截图：收起的把手、悬停展开、按钮提示、拾取中（高亮与手势提示）、就地输入、已确认编号、
- *           框区域、文字开关开着、当前组、项目列表、贴边细条、审阅下拉（悬停一行）、没开辅助功能时的提醒、按住说话时的输入框、设置窗口（上半与滚到下面）、粘贴图片（输入框下的缩略图与看大图）、换粒度时小签上的层级、设置「关于」里有新版本。
+ *           框区域、文字开关开着、当前组、项目列表、贴边细条、审阅下拉（悬停一行）、没开辅助功能时的提醒、按住说话时的输入框、设置窗口（上半、快捷键的全局三组与截图里一组、滚到下面）、粘贴图片（输入框下的缩略图与看大图）、换粒度时小签上的层级、设置「关于」里有新版本。
  * [POS]: 视觉核对入口，只在真实窗口里有意义：nsh test shots.test.tsx --target macos。无头运行时直接跳过。
  *        真实窗口里每一步都是系统级的指针输入：这里只用指针，而且只点在 Mark 自己的预览窗口上；
  *        不按键、不打字（按键会落到别的应用）。预览窗口压在普通窗口之上，点击不会落到别人身上。
@@ -113,8 +113,13 @@ test("截图：设置", async () => {
   if (!(await drawable(app))) return;
   await app.waitFor("settings-page");
   await shot(app, "15-settings");
+  // 快捷键：先是三组全局的，再往下是截图里的工具键
+  await app.scroll("settings-page", 150);
+  await shot(app, "21-shortcuts");
+  await app.scroll("settings-page", 400);
+  await shot(app, "22-shortcuts-snip");
   // 一次拖动滚不到底：分几次滚到「关于」
-  for (let i = 0; i < 4; i++) await app.scroll("settings-page", 400);
+  for (let i = 0; i < 6; i++) if (!(await app.scroll("settings-page", 400).then(() => true, () => false))) break;
   await shot(app, "16-settings-more");
 });
 

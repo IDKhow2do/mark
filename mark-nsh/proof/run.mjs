@@ -704,8 +704,10 @@ try {
   check(keysToFixture() === keys0, "整个过程没有按键漏给夹具");
   }
 
-  // ---- 十八：截图与钉图（--snip）。点把手上的「截图」，在夹具窗口里框一块，画矩形与箭头，复制（读回剪贴板核对像素）；
-  // 再截一次钉在屏上：1:1、滚轮绕指针放大、⌥ 滚轮变淡、拖动挪、连拍看一眼、双击关；再钉一张，钉完就拿着键盘，Esc 关 ----
+  // ---- 十八：截图与钉图（--snip）。点把手上的「截图」，在夹具窗口里框一块；开形状的二级菜单（拍下工具条与菜单）换椭圆与蓝色，
+  // 画椭圆、弯箭头、一块马赛克，复制（读回剪贴板核对像素，马赛克一格里一个颜色）；
+  // 再截一次钉在屏上：1:1、滚轮绕指针放大、⌥ 滚轮变淡、拖动挪、连拍看一眼、双击关；再钉一张，钉完就拿着键盘，Esc 关；
+  // 再截一次点「批注」：输入框挨着选区、带截下的图，空着回车记成「见图」，图在这条的 shots 里 ----
   if (snipOnly) {
     if (last("picking")?.on) {
       drive("key", "esc");
@@ -721,7 +723,7 @@ try {
       await until(after(k, "snip", (p) => p.on && p.snap), what, 8000);
     };
     const near = (a, b, d = 1.5) => Math.abs(a.x - b.x) <= d && Math.abs(a.y - b.y) <= d && Math.abs(a.w - b.w) <= d && Math.abs(a.h - b.h) <= d;
-    // 夹具窗口里的一块：工具条（约 710pt 宽）落在它下方、也在夹具窗口里，过程截图只截夹具窗口这一块
+    // 夹具窗口里的一块：工具条（约 550pt 宽）与二级菜单落在它下方、也在夹具窗口里，过程截图只截夹具窗口这一块
     const R = { x: bx + 150, y: by + 60, w: 720, h: 260 };
     // 屏上夹具的青（系统截屏取夹具里一小块，换成 sRGB）：导出的图要与它一样
     screenshot("s19-teal", { x: R.x + R.w - 30, y: R.y + 4, w: 20, h: 20 });
@@ -734,12 +736,40 @@ try {
     drive("drag", R.x, R.y, R.x + R.w, R.y + R.h);
     await until(() => last("snip")?.sel && near(last("snip").sel, R), "框出夹具里的一块", 3000);
     pass(`框出 ${JSON.stringify(last("snip").sel)}`);
-    drive("press", "snip-rect");
-    drive("drag", R.x + 40, R.y + 40, R.x + 260, R.y + 150);
+    const axOf = (id) => {
+      const l = drive("ax").split("\n").find((x) => x.startsWith(`DRIVE ax ${id} `));
+      if (!l) return null;
+      const [cx, cy, w, h] = l.split(" ").slice(3, 7).map(Number);
+      return { x: cx - w / 2, y: cy - h / 2, w, h };
+    };
+    // 工具条：拿起箭头（露出颜色小点），拍一张；再开形状的二级菜单，拍工具条与菜单
     drive("press", "snip-arrow");
+    await until(() => last("snip")?.tool === "arrow", "拿起箭头", 3000);
+    await sleep(400);
+    const bar = axOf("snip-bar");
+    check(!!bar && bar.w < 600, `工具条 ${bar && Math.round(bar.w)}pt 宽（以前 710pt）`);
+    drive("frames", bar.x - 16, bar.y - 12, bar.w + 32, bar.h + 24, 1, `${OUT}/s22-bar`);
+    drive("press", "snip-shape-more");
+    await until(() => last("snip")?.menu === "shape", "开形状的二级菜单", 3000);
+    await sleep(500);
+    const menuBox = axOf("snip-menu");
+    check(!!menuBox && menuBox.y >= bar.y + bar.h, `二级菜单浮在工具条下方（${JSON.stringify(menuBox)}）`);
+    const both = { x: Math.min(bar.x, menuBox.x) - 16, y: bar.y - 12, w: Math.max(bar.x + bar.w, menuBox.x + menuBox.w) - Math.min(bar.x, menuBox.x) + 32, h: menuBox.y + menuBox.h - bar.y + 24 };
+    drive("frames", both.x, both.y, both.w, both.h, 1, `${OUT}/s23-menu`);
+    drive("press", "snip-kind-ellipse");
+    drive("press", "snip-color-6");
+    drive("drag", R.x + 40, R.y + 40, R.x + 260, R.y + 150);
+    await until(() => last("snip")?.menu === null && last("snip")?.shapes?.join(" ") === "ellipse", "点画面收起菜单、画了椭圆", 3000);
+    drive("press", "snip-arrow-more");
+    await until(() => last("snip")?.menu === "arrow", "开箭头的二级菜单", 3000);
+    drive("press", "snip-kind-curve");
     drive("drag", R.x + R.w - 60, R.y + R.h - 40, R.x + 280, R.y + 160);
-    await until(() => last("snip")?.shapes?.join(" ") === "rect arrow", "画了矩形与箭头", 3000);
-    pass("画了矩形与箭头");
+    // 马赛克：盖住选区左下一块
+    const MZ = { x: R.x + 300, y: R.y + 170, w: 160, h: 70 };
+    drive("press", "snip-mosaic");
+    drive("drag", MZ.x, MZ.y, MZ.x + MZ.w, MZ.y + MZ.h);
+    await until(() => last("snip")?.shapes?.join(" ") === "ellipse curve mosaic", "画了椭圆、弯箭头与马赛克", 3000);
+    pass("画了椭圆、弯箭头与马赛克");
     drive("frames", win.x, win.y, win.w, win.h, 1, `${OUT}/s20-snip`);
     n = mark();
     drive("press", "snip-copy");
@@ -761,6 +791,20 @@ try {
     check(close(shown, screenTone, 4), `截图层上的颜色与屏上一样（${shown.r}, ${shown.g}, ${shown.b}；屏上 ${screenTone.r}, ${screenTone.g}, ${screenTone.b}）`);
     const tone = stat(drive("pixel", written.copy, px.w - 20, 20));
     check(close(tone, frozenTone, 2), `导出的颜色与截下的一样（${tone.r}, ${tone.g}, ${tone.b}）`);
+    // 马赛克成块：一格（默认 9pt，按全局对齐）里两点一样；相邻几格不全一样（不是一整块糊）
+    const CELL = 9;
+    const at = (gx, gy) => stat(drive("pixel", written.copy, Math.round((gx - R.x) * snapped.scale), Math.round((gy - R.y) * snapped.scale)));
+    const c0 = { x: Math.ceil(MZ.x / CELL) * CELL + CELL, y: Math.ceil(MZ.y / CELL) * CELL + CELL };
+    let same = 0, cells = [];
+    for (let i = 0; i < 6; i++) {
+      const cx = c0.x + i * CELL;
+      const a = at(cx + 2, c0.y + 2), b = at(cx + 6, c0.y + 6);
+      if (close(a, b, 3)) same++;
+      cells.push(a);
+    }
+    check(same === 6, `马赛克一格里一个颜色（6 格里 ${same} 格两点一样）`);
+    const distinct = new Set(cells.map((c) => `${c.r},${c.g},${c.b}`)).size;
+    console.log(`马赛克相邻 6 格有 ${distinct} 种颜色`);
     await until(() => !last("snip")?.on, "复制后截图层收起", 3000);
     check(drive("overlay").includes("down"), "截图层不在了");
 
@@ -768,6 +812,11 @@ try {
     await snipNow("再截一次");
     drive("drag", R.x, R.y, R.x + R.w, R.y + R.h);
     await until(() => last("snip")?.sel && near(last("snip").sel, R), "再框同一块", 3000);
+    // 各工具记着上次的样式：形状还是椭圆
+    drive("press", "snip-shape");
+    drive("drag", R.x + 40, R.y + 40, R.x + 200, R.y + 120);
+    await until(() => last("snip")?.shapes?.join(" ") === "ellipse", "再截一次，形状还是椭圆", 3000);
+    pass("再截一次，形状还记得是椭圆");
     n = mark();
     drive("press", "snip-pin");
     const pinned = await until(after(n, "pins", (p) => p.list.length === 1), "钉在屏上", 8000);
@@ -818,6 +867,34 @@ try {
     drive("key", "esc");
     await until(() => last("pins")?.list.length === 0, "Esc 关掉钉图", 3000);
     pass(`Esc 关掉 ${second.list[0].id}`);
+
+    // 批注这张图：再框同一块、画一个椭圆，点「批注」：截图层收起，输入框挨着选区、带截下的图（拍下）；
+    // 不写字回车也记下（见图），图存成这条的 NNN-crop.png（是夹具那块），记下后退出拾取
+    await snipNow("第四次截图");
+    drive("drag", R.x, R.y, R.x + R.w, R.y + R.h);
+    await until(() => last("snip")?.sel && near(last("snip").sel, R), "再框同一块（批注）", 3000);
+    drive("press", "snip-shape");
+    drive("drag", R.x + 40, R.y + 40, R.x + 260, R.y + 150);
+    await until(() => last("snip")?.shapes?.length === 1, "画一个椭圆（批注）", 3000);
+    n = mark();
+    drive("press", "snip-mark");
+    const marked = await until(after(n, "draft", (p) => p.open), "点「批注」后出现输入框", 8000);
+    check(marked.kind === "area" && near(marked.rect, R), `批注的是这块区域（${JSON.stringify(marked.rect)}）`);
+    check(marked.window?.title === "Mark 验收夹具", `目标窗口是夹具（${marked.window?.title}）`);
+    check(!!beside(marked.composer, marked.rect), `输入框挨着选区（${beside(marked.composer, marked.rect)}）`);
+    await until(() => !last("snip")?.on, "点「批注」后截图层收起", 3000);
+    await until(after(n, "takeKeyboard", (p) => p.key), "输入框出现时要键盘", 3000);
+    pass("输入框拿着键盘");
+    await sleep(700);
+    screenshot("s24-snip-composer", grow(union(R, marked.composer), 24));
+    drive("key", "return");
+    const kept = await until(after(n, "saved", (p) => p.item.say === "见图" && p.item.shots.some((x) => x.endsWith("-crop.png"))), "回车记下（见图），图在这条的 shots 里", 10000);
+    pass(`记下第 ${kept.item.n} 条：见图，${kept.item.shots.join(" ")}`);
+    check(/夹具/.test(kept.item.place ?? ""), `位置说明：${kept.item.place}`);
+    const keptLook = stat(drive("inspect", `${kept.path}/${kept.item.shots.find((x) => x.endsWith("-crop.png"))}`));
+    check(keptLook.teal > 0.3, `存下的图是夹具那块（青色 ${keptLook.teal}）`);
+    await until(() => !last("picking")?.on && !last("draft")?.open, "记下后退出拾取", 3000);
+    pass("记下后输入框收起、退出拾取");
     check(front(), "整个过程前台仍是夹具");
     check(keysToFixture() === keys0, "整个过程没有按键漏给夹具");
   }

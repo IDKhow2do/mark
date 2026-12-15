@@ -1,15 +1,16 @@
 /**
  * [INPUT]: 依赖 Stage / Handle / Library / Review / Settings 五类窗口、Snipping 的截图层与 Pinned 的钉图窗口与 Attachments 的看图（窗口、开关与换一张），pick 的开始与退出，
  *           snip 的截图（开始、Esc、收尾动作、方向键与撤销重做），pin 的钉图（关、复制、回到 100%、钉住剪贴板里的图），talk 的读键开关，guard 的看门狗报平安，dock 的恢复，importer 的旧数据迁移，
- *           update 的应用内更新（启动时查、托盘的检查更新），projects 的当前项目与搬家后的路径更新，system 的 migrateRoot（旧根目录搬到 ~/Mark），prefs 的设置（读设置、开始标注与截图的快捷键、录制中让键、设置窗口开关），ui 的 loadStepTip（「换粒度」提示看没看过），
- *           ui 的提示与固定快捷键，design 的纸面，NSH 的 mount、keymap、platform 与 nsh/desktop 的托盘、应用菜单、全局快捷键。
+ *           update 的应用内更新（启动时查、托盘的检查更新），projects 的当前项目与搬家后的路径更新，system 的 migrateRoot（旧根目录搬到 ~/Mark），prefs 的设置（读设置、八个全局快捷键与截图里的工具键、录制中让键、设置窗口开关），pick 的文字开关，ui 的 loadStepTip（「换粒度」提示看没看过），
+ *           Handle 的交出去、新建组与历史（全局快捷键借用），ui 的提示与固定快捷键，design 的纸面，NSH 的 mount、keymap、platform 与 nsh/desktop 的托盘、应用菜单、全局快捷键。
  * [OUTPUT]: 提供 Mark（全部窗口的根，Probe 在外面再包一层）、launch(root, { global, shortcut })：挂载全部窗口，绑定 Esc（先关看大图，再截图、拾取、钉图菜单、拿着键盘的钉图）、看图时的 ←/→、↑↓、⌘Z（撤销这次刚记下的一条，Windows 为 Ctrl+Z）、
- *           ⌘V（文件夹页粘贴图片）、⌘,（设置，Windows 为 Ctrl+,；拾取中先退出拾取）与开始标注（设置里可改，默认 ⌥⌘M / Ctrl+Alt+M，开着的面板留着）、截图（默认 ⌥⌘A / Ctrl+Alt+A）；
- *           截图中回车与 ⌘C 复制、⌘S 存进当前组、⇧⌘S 另存为、⌘Z / ⇧⌘Z 撤销重做、方向键挪选区（⇧ 十倍）；钉图拿着键盘时 ⌘C 复制、⌘0 回到 100%；
+ *           ⌘V（文件夹页粘贴图片）、⌘,（设置，Windows 为 Ctrl+,；拾取中先退出拾取）与八个全局快捷键（设置里可改、可不设：开始标注 ⌥⌘M（开着的面板留着）、文字标注（拾取中切文字开关）、
+ *           截图 ⌥⌘A、截图并钉住、钉住剪贴板里的图（按了才读剪贴板）、交出去、新建组、打开项目面板；各自 220ms 内的重复只算一次）；
+ *           截图中回车与 ⌘C 复制、⌘S 存进当前组、⇧⌘S 另存为、⌘Z / ⇧⌘Z 撤销重做、方向键挪选区（⇧ 十倍）、工具键（设置里的「截图里」，打字时归输入框）与批注这张图（默认 ⌘↩）；钉图拿着键盘时 ⌘C 复制、⌘0 回到 100%；
  *           录快捷键时这些应用内快捷键都把按键交给录制（appKey），Esc 只取消录制。
  *           接 mark://reshoot 链接（after 的 openLink：拍改后图），拾取中与截图中另注册系统级 Esc（退出即注销）并读按住说话的键（talk），盖满整屏的层开着时向系统层的看门狗报平安（guard），
- *           global 为 false 时不注册系统级快捷键，shortcut 为 false 时只不注册开始标注与截图的系统级快捷键（注册的改了设置即换，录制中让出来）；
- *           macOS 的应用菜单（标准菜单加「设置…」），菜单栏图标（开始批注、截图、钉住剪贴板里的图（只在点了才读剪贴板）、项目、设置…、检查更新（有新版本时写版本号，点了去设置）、退出），完成启动（先读设置，开始查更新，再把旧的 ~/Documents/Mark 搬到 ~/Mark，提示一次）。另供 ToastChip、toastAt 给预览铺用。
+ *           global 为 false 时不注册系统级快捷键，shortcut 为 false 时只不注册这八个系统级快捷键（注册的改了设置即换，录制中让出来）；
+ *           macOS 的应用菜单（标准菜单加「设置…」），菜单栏图标（开始批注、截图、钉住剪贴板里的图（只在点了才读剪贴板）、项目，设了快捷键的写上、设置…、检查更新（有新版本时写版本号，点了去设置）、退出），完成启动（先读设置，开始查更新，再把旧的 ~/Documents/Mark 搬到 ~/Mark，提示一次）。另供 ToastChip、toastAt 给预览铺用。
  * [POS]: Mark 的装配点。App.tsx 与 Preview.tsx 只差在用哪一个系统层，二者都调用这里。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
@@ -19,17 +20,17 @@ import { Application, GlobalShortcut, Menu, Tray, Window } from "nsh/desktop";
 import { C, F, paper, R, T } from "./design";
 import { dock, restoreDock, screens } from "./dock";
 import { clampRect, screenAt, center } from "./geometry";
-import { HandleWindow } from "./Handle";
+import { handOff, HandleWindow, newGroup, toggleHistory } from "./Handle";
 import { importLegacy } from "./importer";
 import { escapeLibrary, LibraryWindow, pasteIntoFolder } from "./Library";
 import { escapeReview, ReviewWindow } from "./Review";
-import { armShortcut, cancelRecording, loadPrefs, openSettings, prefs, recording, takeStroke } from "./prefs";
+import { armShortcut, cancelRecording, GLOBAL_KEYS, keyOf, loadPrefs, openSettings, recording, SNIP_KEYS, takeStroke, type GlobalKey } from "./prefs";
 import { SettingsWindow } from "./Settings";
 import { closeViewer, stepViewer, viewing, ViewerWindow } from "./Attachments";
-import { picking, start, step, stop, undo } from "./pick";
+import { picking, start, step, stop, toggleText, undo } from "./pick";
 import { closePin, copyPin, focusedPin, pinClipboard, pinMenu, resetPin } from "./pin";
 import { PinMenuWindow, PinWindows } from "./Pinned";
-import { finish, nudge, redoInk, snipEscape, snipping, startSnip, undoInk } from "./snip";
+import { finish, nudge, pickTool, redoInk, snipEscape, snipping, startSnip, undoInk } from "./snip";
 import { SnipWindow } from "./Snipping";
 import { guardOverlay } from "./guard";
 import { loadCurrent, refresh, rootMoved } from "./projects";
@@ -141,24 +142,38 @@ function escapeWhilePicking() {
 function talkWhilePicking() {
   effect(() => (picking() ? watchTalk() : unwatchTalk()));
 }
-// 输入法与前台窗口有时把同一次按键派发两遍，220ms 内只算一次
-let lastShortcut = 0;
-function shortcut() {
-  const now = Date.now();
-  if (now - lastShortcut < 220) return;
-  lastShortcut = now;
-  if (snipping()) return;
-  if (picking()) stop();
-  else void start({ selection: true, keepPanel: true });
+// 输入法与前台窗口有时把同一次按键派发两遍（应用内与系统级也可能各来一次）：每个快捷键 220ms 内只算一次
+function once(run: () => void) {
+  let last = 0;
+  return () => {
+    const now = Date.now();
+    if (now - last < 220) return;
+    last = now;
+    run();
+  };
 }
-// 截图：截图中再按一次不另开（220ms 内的重复同上）
-let lastShot = 0;
-function shotShortcut() {
-  const now = Date.now();
-  if (now - lastShot < 220 || snipping()) return;
-  lastShot = now;
-  void startSnip();
-}
+// 全局快捷键各做什么。截图中只认截图的那几个以外的不打断截图
+const GLOBAL_ACTIONS: Record<GlobalKey, () => void> = {
+  start: once(() => {
+    if (snipping()) return;
+    if (picking()) stop();
+    else void start({ selection: true, keepPanel: true });
+  }),
+  // 文字标注：拾取中就切文字开关，否则直接按文字开始
+  textMark: once(() => {
+    if (snipping()) return;
+    if (picking()) toggleText();
+    else void start({ text: true, keepPanel: true });
+  }),
+  // 截图：截图中再按一次不另开
+  shot: once(() => void (snipping() || startSnip())),
+  shotPin: once(() => void (snipping() || startSnip({ pin: true }))),
+  // 只在按了才读剪贴板
+  pinClip: once(() => void pinClipboard()),
+  handOff: once(() => void handOff()),
+  newGroup: once(newGroup),
+  library: once(toggleHistory),
+};
 // 截图中的键：回车与 ⌘C 复制，⌘S 存进当前组，⇧⌘S 另存为，⇧⌘Z 重做，方向键挪选区（⇧ 十倍）。⌘Z 与 ↑↓ 在 launch 里按状态分派
 function snipKeys() {
   effect(() => {
@@ -177,6 +192,8 @@ function snipKeys() {
       keymap.bind("shift+right", () => nudge(10, 0), typingOk),
       keymap.bind("shift+up", () => nudge(0, -10), typingOk),
       keymap.bind("shift+down", () => nudge(0, 10), typingOk),
+      // 工具键（设置 › 快捷键 › 截图里，可以不带修饰键）：打字时归输入框
+      ...SNIP_KEYS.filter((k) => keyOf(k)).map((k) => keymap.bind(keyOf(k), () => (k === "snipMark" ? void finish("mark") : pickTool(k)), k === "snipMark" ? opts : typingOk)),
     ];
     return () => off.forEach((f) => f());
   });
@@ -239,12 +256,11 @@ async function boot(global: boolean) {
   // 应用内更新：读完设置（渠道）再查，之后每 6 小时一次
   startUpdates();
   // 系统级的开始标注：读完设置再注册，改了设置即换，录制中让出来
-  if (global) {
-    const start = armShortcut("start", shortcut, notify);
-    effect(() => start.sync());
-    const shot = armShortcut("shot", shotShortcut, notify);
-    effect(() => shot.sync());
-  }
+  if (global)
+    for (const name of GLOBAL_KEYS) {
+      const armed = armShortcut(name, GLOBAL_ACTIONS[name], notify);
+      effect(() => armed.sync());
+    }
   await restoreDock();
   // 旧版的默认根目录 ~/Documents/Mark 搬到 ~/Mark（只一次；设过根目录的不动）
   try {
@@ -272,9 +288,8 @@ async function boot(global: boolean) {
 export function launch(root: () => JSX.Element = Mark, options: { global?: boolean; shortcut?: boolean } = {}) {
   mount(root);
   keymap.bind("escape", () => escape("app"), { scope: "app", when: "always", overFocused: true });
-  // 开始标注与截图：跟着设置换键
-  effect(() => appKey(prefs().start, shortcut));
-  effect(() => appKey(prefs().shot, shotShortcut));
+  // 全局快捷键在 Mark 自己有焦点时也走应用内这一路：跟着设置换键，未设置的不绑
+  for (const name of GLOBAL_KEYS) effect(() => (keyOf(name) ? appKey(keyOf(name), GLOBAL_ACTIONS[name]) : undefined));
   // 设置：Mark 的任何一扇窗口有焦点时（面板、输入框、审阅下拉、拾取层）
   appKey(PREFS, showSettings, { when: "always", overFocused: true });
   // 看大图时 ←/→ 换一张（输入框有焦点也算：看图时不移光标）
@@ -298,18 +313,18 @@ export function launch(root: () => JSX.Element = Mark, options: { global?: boole
   // 有新版本时菜单里写版本号：跟着更新状态重设
   effect(appMenu);
   Application.on("reopen", () => openLibrary());
-  // mark://reshoot?project=<组>：Agent 改完打开它，Mark 拍改后图。链接谁都能造，openLink 只认已有的组
+  // mark://reshoot?project=<组>：打开它，Mark 拍改后图。链接谁都能造，openLink 只认已有的组
   UrlScheme.on("open", ({ url }) => void openLink(url));
   // 托盘跟着设置里的快捷键写
   effect(() =>
     Tray.set({
       icon,
-      tooltip: `Mark · ${keymap.label(prefs().start)}`,
+      tooltip: keyOf("start") ? `Mark · ${keymap.label(keyOf("start"))}` : "Mark",
       menu: [
-        { label: "开始批注", shortcut: prefs().start, onSelect: () => start({ selection: true }) },
-        { label: "截图", shortcut: prefs().shot, onSelect: () => void startSnip() },
-        { label: "钉住剪贴板里的图", onSelect: () => void pinClipboard() },
-        { label: "项目", onSelect: () => openLibrary() },
+        { label: "开始批注", shortcut: keyOf("start") || undefined, onSelect: () => start({ selection: true }) },
+        { label: "截图", shortcut: keyOf("shot") || undefined, onSelect: () => void startSnip() },
+        { label: "钉住剪贴板里的图", shortcut: keyOf("pinClip") || undefined, onSelect: () => void pinClipboard() },
+        { label: "项目", shortcut: keyOf("library") || undefined, onSelect: () => openLibrary() },
         { label: "设置…", shortcut: PREFS, onSelect: showSettings },
         { label: newVersion() ? `有新版本 ${newVersion()}…` : "检查更新", onSelect: () => void checkFromTray() },
         { type: "separator" },

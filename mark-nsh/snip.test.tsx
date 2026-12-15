@@ -3,7 +3,11 @@
  *           导出换成只有 PNG 头的替身 fakePng，宽高是选区的像素；preview.saveAs 是「用户」在另存为窗口里选的路径）。
  * [OUTPUT]: 验证截图：⌥⌘A 与把手按钮都能开，悬停吸附控件并露像素尺寸，单击选它、拖动框一块；方向键挪选区（⇧ 十倍）；
  *           矩形、箭头、编号、文字各画一笔，⌘Z 撤销、⇧⌘Z 重做；复制（回车）、存进当前组（⌘S）、另存为（取消留在截图里，选好才写）、钉在屏上；
- *           钉图先拿着键盘（⌘C 复制、Esc 关），右键菜单是 Mark 自己画的（复制、关掉）；Esc 先放弃打的字，再放弃截图；没授权时不截、指去系统设置。
+ *           钉图先拿着键盘（⌘C 复制、Esc 关），右键菜单是 Mark 自己画的（复制、关掉）；Esc 先放弃打的字，再放弃截图；没授权时不截、指去系统设置；
+ *           工具条三区、条上只有颜色小点；二级菜单点 ⌄ 开收、换菜单、Esc 先收菜单、点画面收起照常画；各工具记各自的样式（下次截图还在）与最近颜色，导出带上（Storage "mock.render"）；
+ *           新样式都画得出、都进导出；工具键 R A P T N M E 与打字时让键、提示写键；橡皮擦点哪擦哪、拖过去一串只算一步；截图并钉住选好就钉；
+ *           批注这张图（按钮与 ⌘↩）：输入框锚在选区下方、带截下的图，不写字记作「见图」，位置与标识照单击选中的控件，图存成 shots/001-crop.png，
+ *           记下后截图收起、角标出现；输入框里 Esc 不留空条；写了字照写。
  * [POS]: 截图与钉图的端到端回归。钉图的缩放、透明度与拖动的算术在 pin.test.ts；真窗口里的截图、复制与钉图在 probes 的验收跑。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
@@ -107,7 +111,7 @@ test("标注：矩形、箭头、编号、文字各一笔；⌘Z 撤销、⇧⌘
   const app = await mark();
   await snip(app);
   await frame(app, { x: 200, y: 200, w: 600, h: 400 });
-  await app.press("snip-rect");
+  await app.press("snip-shape");
   await sweep(app, { x: 250, y: 250 }, { x: 400, y: 350 });
   await app.press("snip-arrow");
   await sweep(app, { x: 500, y: 500 }, { x: 420, y: 360 });
@@ -116,7 +120,7 @@ test("标注：矩形、箭头、编号、文字各一笔；⌘Z 撤销、⇧⌘
   await tap(app, 650, 300);
   expect(ink(app)).toBe("rect arrow number:1 number:2");
   // 选区外：不画，也不重新框（已经画了东西）
-  await app.press("snip-rect");
+  await app.press("snip-shape");
   await sweep(app, { x: 900, y: 700 }, { x: 1000, y: 800 });
   expect(ink(app)).toBe("rect arrow number:1 number:2");
   expect(sel(app)).toEqual({ x: 200, y: 200, w: 600, h: 400 });
@@ -137,7 +141,7 @@ test("标注：矩形、箭头、编号、文字各一笔；⌘Z 撤销、⇧⌘
   // 撤销按钮同样；新画一笔后不能再重做
   await app.press("snip-undo");
   expect(app.enabled("snip-redo")).toBe(true);
-  await app.press("snip-rect");
+  await app.press("snip-shape");
   await sweep(app, { x: 220, y: 220 }, { x: 260, y: 260 });
   expect(app.enabled("snip-redo")).toBe(false);
   expect(ink(app)).toBe("rect arrow number:1 rect");
@@ -156,7 +160,7 @@ test("复制（回车）：按原分辨率写图并放进剪贴板，截图层�
   const app = await mark();
   await snip(app);
   await frame(app, { x: 100, y: 100, w: 200, h: 100 });
-  await app.press("snip-rect");
+  await app.press("snip-shape");
   await sweep(app, { x: 120, y: 120 }, { x: 200, y: 160 });
   await app.keyboard.press("enter");
   await app.waitUntil(() => ops(app, "copyPng").length === 1);
@@ -247,4 +251,301 @@ test("没有屏幕录制授权：不截屏，说一句并打开系统设置", as
   expect(app.shows(SURFACE)).toBe(false);
   expect(ops(app, "snapScreen")).toEqual([]);
   expect(ops(app, "openPermissionSettings")).toEqual(["screen"]);
+});
+
+// ============================================================================
+//  工具条：三区、二级菜单、各工具记各自的样式、键盘、橡皮擦、新样式与导出
+// ============================================================================
+const TIP = 400; // duration-tooltip
+const rendered = (app: App) => JSON.parse(app.storage()["mock.render"] ?? "[]") as { tool: string; kind: string; color: string; size: number; fill: boolean; text?: string; n?: number }[];
+const xOf = (app: App, id: string) => app.layout(id)!.x;
+async function ready(app: App) {
+  await snip(app);
+  await frame(app, { x: 200, y: 200, w: 600, h: 400 });
+}
+
+test("工具条分三区：画（六个工具各带 ⌄）| 改 | 出；条上没有色块，只在拿着的工具上露一个颜色小点", async () => {
+  const app = await mark();
+  await ready(app);
+  const order = ["snip-shape", "snip-shape-more", "snip-arrow", "snip-pen", "snip-text", "snip-number", "snip-mosaic", "snip-mosaic-more", "snip-eraser", "snip-undo", "snip-redo", "snip-cancel", "snip-pin", "snip-saveAs", "snip-save", "snip-mark", "snip-copy"];
+  for (let i = 1; i < order.length; i++) expect(xOf(app, order[i]!)).toBeGreaterThan(xOf(app, order[i - 1]!));
+  // 区与区之间比区里的按钮隔得开
+  const inZone = xOf(app, "snip-undo") - xOf(app, "snip-eraser");
+  expect(xOf(app, "snip-eraser") - xOf(app, "snip-mosaic-more")).toBeGreaterThan(inZone);
+  expect(xOf(app, "snip-cancel") - xOf(app, "snip-redo")).toBeGreaterThan(inZone);
+  // 都在条里
+  const bar = app.layout("snip-bar")!;
+  expect(xOf(app, "snip-copy") + 28).toBeLessThanOrEqual(bar.x + bar.width);
+  expect(app.shows("snip-color-0")).toBe(false);
+  expect(app.shows("snip-size-0")).toBe(false);
+  expect(app.shows("snip-shape-dot")).toBe(false);
+  await app.press("snip-arrow");
+  expect(app.shows("snip-arrow-dot")).toBe(true);
+  expect(app.shows("snip-shape-dot")).toBe(false);
+});
+
+test("二级菜单：点 ⌄ 开并拿起这个工具，再点收起；换一个 ⌄ 换菜单；Esc 先收菜单再放弃截图；点画面收起并照常画", async () => {
+  const app = await mark();
+  await ready(app);
+  await app.press("snip-shape-more");
+  await app.waitFor("snip-menu");
+  expect(app.accessibility("snip-menu")?.name).toBe("形状的样式");
+  expect(app.shows("snip-shape-dot")).toBe(true);
+  for (const id of ["snip-kind-rect", "snip-kind-round", "snip-kind-ellipse", "snip-kind-line", "snip-fill", "snip-size-3", "snip-color-0", "snip-color-11"]) expect(app.shows(id)).toBe(true);
+  expect(app.shows("snip-recent-0")).toBe(false);
+  // 菜单浮在工具条下方（选区在上），左边对着形状
+  expect(app.layout("snip-menu")!.y).toBeGreaterThan(app.layout("snip-bar")!.y);
+  await app.press("snip-shape-more");
+  await app.waitUntil(() => !app.shows("snip-menu"));
+  // 换一个：箭头的菜单是箭头的样式
+  await app.press("snip-shape-more");
+  await app.waitFor("snip-menu");
+  await app.press("snip-arrow-more");
+  await app.waitUntil(() => app.accessibility("snip-menu")?.name === "箭头的样式");
+  for (const id of ["snip-kind-single", "snip-kind-double", "snip-kind-curve", "snip-kind-taper"]) expect(app.shows(id)).toBe(true);
+  expect(app.shows("snip-fill")).toBe(false);
+  // 打码：马赛克有格子大小、没有颜色；模糊连格子也没有
+  await app.press("snip-mosaic-more");
+  await app.waitUntil(() => app.accessibility("snip-menu")?.name === "打码的样式");
+  expect(app.shows("snip-size-0")).toBe(true);
+  expect(app.shows("snip-color-0")).toBe(false);
+  await app.press("snip-kind-blur");
+  await app.waitUntil(() => !app.shows("snip-size-0"));
+  // Esc：先收菜单，截图还在
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("snip-menu"));
+  expect(app.shows(SURFACE)).toBe(true);
+  // 点画面：菜单收起，这一下照常画
+  await app.press("snip-shape-more");
+  await app.waitFor("snip-menu");
+  await sweep(app, { x: 250, y: 250 }, { x: 400, y: 350 });
+  expect(app.shows("snip-menu")).toBe(false);
+  expect(ink(app)).toBe("rect");
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows(SURFACE));
+});
+
+test("各工具记各自的样式：形状换实心椭圆、第 7 色、特粗，箭头不受影响；导出带上；下次截图还记得；最近用过的颜色", async () => {
+  const app = await mark();
+  await ready(app);
+  await app.press("snip-shape-more");
+  await app.waitFor("snip-menu");
+  await app.press("snip-kind-ellipse");
+  await app.press("snip-fill");
+  await app.press("snip-color-6");
+  await app.press("snip-size-3");
+  expect(app.accessibility("snip-kind-ellipse")?.checked).toBe("true");
+  expect(app.accessibility("snip-fill")?.checked).toBe("true");
+  await sweep(app, { x: 250, y: 250 }, { x: 400, y: 350 });
+  await app.press("snip-arrow");
+  await sweep(app, { x: 500, y: 500 }, { x: 420, y: 360 });
+  expect(ink(app)).toBe("ellipse+fill arrow");
+  // 最近用过：箭头的菜单里有刚才那一色
+  await app.press("snip-arrow-more");
+  await app.waitFor("snip-menu");
+  expect(app.shows("snip-recent-0")).toBe(true);
+  expect(app.accessibility("snip-kind-single")?.checked).toBe("true");
+  await app.keyboard.press("escape");
+  await app.keyboard.press("enter");
+  await app.waitUntil(() => ops(app, "copyPng").length === 1);
+  const [ellipse, arrow] = rendered(app);
+  expect(ellipse).toMatchObject({ tool: "shape", kind: "ellipse", fill: true, size: 3 });
+  expect(arrow).toMatchObject({ tool: "arrow", kind: "single", size: 1, fill: false });
+  expect(ellipse!.color).not.toBe(arrow!.color);
+  // 下次截图：形状还是实心椭圆
+  await snip2(app);
+  await frame(app, { x: 200, y: 200, w: 600, h: 400 });
+  await app.press("snip-shape");
+  await sweep(app, { x: 250, y: 250 }, { x: 400, y: 350 });
+  expect(ink(app)).toBe("ellipse+fill");
+});
+
+test("新样式都画得出、都进导出：圆角、直线、双向、弯、渐粗箭头、荧光笔、带底文字、空心与字母编号、模糊", async () => {
+  const app = await mark();
+  await ready(app);
+  const pick = async (tool: string, kind: string) => {
+    await app.press(`snip-${tool}-more`);
+    await app.waitFor("snip-menu");
+    await app.press(`snip-kind-${kind}`);
+    await app.keyboard.press("escape");
+    await app.waitUntil(() => !app.shows("snip-menu"));
+  };
+  let y = 230;
+  const line = async () => {
+    await sweep(app, { x: 230, y }, { x: 330, y: y + 30 });
+    y += 40;
+  };
+  await pick("shape", "round");
+  await line();
+  await pick("shape", "line");
+  await line();
+  for (const k of ["double", "curve", "taper"]) {
+    await pick("arrow", k);
+    await line();
+  }
+  await pick("pen", "marker");
+  await line();
+  await pick("mosaic", "blur");
+  await line();
+  await pick("number", "ring");
+  await tap(app, 600, 300);
+  await pick("number", "letter");
+  await tap(app, 650, 300);
+  await tap(app, 700, 300);
+  await pick("text", "label");
+  await tap(app, 600, 400);
+  await app.waitFor("snip-typing");
+  await app.type("snip-typing", "看这里");
+  await app.submit("snip-typing");
+  await app.waitUntil(() => !app.shows("snip-typing"));
+  const want = "round line arrow-double arrow-curve arrow-taper marker blur number:1 number:A number:B label:看这里";
+  expect(ink(app)).toBe(want);
+  await app.press("snip-copy");
+  await app.waitUntil(() => ops(app, "copyPng").length === 1);
+  expect(rendered(app).map((s) => s.kind)).toEqual(["round", "line", "double", "curve", "taper", "marker", "blur", "ring", "letter", "letter", "label"]);
+});
+
+test("键盘拿工具：R A P T N M E 各拿一个，再按放下；打字时字母归输入框", async () => {
+  const app = await mark();
+  await ready(app);
+  const keys: [string, string][] = [["r", "shape"], ["a", "arrow"], ["p", "pen"], ["t", "text"], ["n", "number"]];
+  for (const [k, t] of keys) {
+    await app.keyboard.press(k);
+    expect(app.shows(`snip-${t}-dot`)).toBe(true);
+  }
+  await app.keyboard.press("m");
+  expect(app.accessibility("snip-mosaic")?.name).toBe("打码");
+  await app.keyboard.press("e");
+  await app.keyboard.press("e");
+  await app.keyboard.press("r");
+  expect(app.shows("snip-shape-dot")).toBe(true);
+  await app.keyboard.press("r");
+  expect(app.shows("snip-shape-dot")).toBe(false);
+  // 打字时：按 R 不换工具
+  await app.keyboard.press("t");
+  await tap(app, 300, 500);
+  await app.waitFor("snip-typing");
+  await app.keyboard.press("r");
+  expect(app.shows("snip-typing")).toBe(true);
+  expect(app.shows("snip-shape-dot")).toBe(false);
+  // 提示写名字与键
+  await app.keyboard.press("escape");
+  await app.hover("snip-arrow");
+  await app.wait(TIP * 1.5);
+  await app.waitFor("snip-tip");
+  expect(app.texts()).toContain("箭头");
+  expect(app.texts()).toContain("A");
+});
+
+test("橡皮擦：点中哪一笔擦哪一笔，点空白不擦；拖过去擦一串只算一步，⌘Z 都回来", async () => {
+  const app = await mark();
+  await ready(app);
+  await app.press("snip-shape");
+  await sweep(app, { x: 250, y: 250 }, { x: 400, y: 350 });
+  await app.press("snip-arrow");
+  await sweep(app, { x: 500, y: 500 }, { x: 420, y: 360 });
+  await app.press("snip-number");
+  await tap(app, 700, 300);
+  expect(ink(app)).toBe("rect arrow number:1");
+  await app.press("snip-eraser");
+  await tap(app, 700, 560); // 空白
+  expect(ink(app)).toBe("rect arrow number:1");
+  await tap(app, 704, 303); // 编号上
+  expect(ink(app)).toBe("rect arrow");
+  await app.keyboard.press("mod+z");
+  expect(ink(app)).toBe("rect arrow number:1");
+  // 一笔拖过矩形与箭头：两笔都擦掉，只算一步
+  await sweep(app, { x: 260, y: 260 }, { x: 460, y: 430 });
+  expect(ink(app)).toBe("number:1");
+  await app.keyboard.press("mod+z");
+  expect(ink(app)).toBe("rect arrow number:1");
+  await app.keyboard.press("shift+mod+z");
+  expect(ink(app)).toBe("number:1");
+});
+
+test("截图并钉住（⌥⇧⌘A）：选好一块就钉在屏上，不出工具条", async () => {
+  const app = await mark();
+  await app.keyboard.press("alt+shift+mod+a");
+  await app.waitFor(SURFACE);
+  await app.waitUntil(() => ops(app, "snapScreen").length === 1);
+  await sweep(app, { x: 300, y: 200 }, { x: 540, y: 320 });
+  await app.waitFor("pin-1-0");
+  expect(app.shows(SURFACE)).toBe(false);
+  expect(ops(app, "writePng")[0]).toEqual({ dest: "/tmp/mark-mock/snip/pin-1.png", pixels: { w: 480, h: 240 } });
+});
+
+// ============================================================================
+//  批注这张图：截下的图（带画的）成为当前组里的一条区域批注，接着开输入框
+// ============================================================================
+type Saved = { kind: string; say: string; target?: { app?: { name: string }; chain: unknown[] }; area?: unknown; shots: string[] };
+const saves = (app: App) => ops(app, "saveItem") as Saved[];
+// 选中「立即购买」，在上面画一个框
+async function buyWithBox(app: App) {
+  await snip(app);
+  await app.hover(SURFACE);
+  await app.waitFor("snip-hover");
+  await tap(app, 960, 540);
+  await app.waitFor("snip-bar");
+  await app.press("snip-shape");
+  await sweep(app, { x: 930, y: 534 }, { x: 990, y: 546 });
+}
+
+test("批注这张图：点「批注」开输入框，锚在选区下方、带截下的图；不写字回车也记下（见图），位置与标识照选中的控件；截图收起、拾取退出、角标出现", async () => {
+  const app = await mark();
+  await buyWithBox(app);
+  expect(app.shows("count")).toBe(false);
+  await app.press("snip-mark");
+  await app.waitFor("composer");
+  expect(app.shows(SURFACE)).toBe(false);
+  expect(app.shows("composer-picture")).toBe(true);
+  expect(app.shows("readText")).toBe(false);
+  // 锚在选区（「立即购买」）下方
+  const c = app.layout("composer")!;
+  expect(c.y).toBeGreaterThanOrEqual(BUY.y + BUY.h);
+  expect(c.x).toBeLessThanOrEqual(BUY.x + BUY.w);
+  // 截下的图先写进暂存目录给人看，还没记下
+  expect(ops(app, "writePng").map((w) => w.dest)).toEqual(["/tmp/mark-mock/snip/screen-1-mark.png"]);
+  expect(saves(app)).toEqual([]);
+  await app.keyboard.press("enter");
+  await app.waitUntil(() => saves(app).length > 0 && ops(app, "writePng").length === 2);
+  const item = saves(app)[0]!;
+  expect(item.kind).toBe("area");
+  expect(item.say).toBe("见图");
+  expect(item.area).toEqual(BUY);
+  expect(item.target?.app?.name).toBeTruthy();
+  expect(item.target?.chain.length).toBeGreaterThan(0);
+  const kept = ops(app, "writePng")[1]!;
+  expect(kept.dest).toMatch(/\/shots\/001-crop\.png$/);
+  expect(kept.pixels).toEqual({ w: 240, h: 64 });
+  await app.waitUntil(() => saves(app).at(-1)!.shots.includes("shots/001-crop.png"));
+  // 导出的就是画了框的那张
+  expect(rendered(app).map((s) => s.kind)).toEqual(["rect"]);
+  await app.waitUntil(() => !app.shows("composer"));
+  await app.waitFor("count");
+  expect(app.texts()).toContain("1");
+});
+
+test("批注这张图：写了字照写；⌘↩ 也行，键在设置里能改、提示里写着；输入框里 Esc 放弃，不留空条", async () => {
+  const app = await mark();
+  await buyWithBox(app);
+  await app.hover("snip-mark");
+  await app.wait(TIP * 1.5);
+  await app.waitFor("snip-tip");
+  expect(app.texts()).toContain("⌘↩");
+  await app.keyboard.press("mod+enter");
+  await app.waitFor("composer");
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("composer"));
+  expect(saves(app)).toEqual([]);
+  expect(app.shows("count")).toBe(false);
+  // 再来一次，写一句
+  await snip2(app);
+  await frame(app, { x: 300, y: 300, w: 200, h: 100 });
+  await app.press("snip-mark");
+  await app.waitFor("composer");
+  await app.type("note", "这块颜色太淡");
+  await app.keyboard.press("enter");
+  await app.waitUntil(() => saves(app).length > 0);
+  expect(saves(app)[0]!.say).toBe("这块颜色太淡");
+  expect(saves(app)[0]!.area).toEqual({ x: 300, y: 300, w: 200, h: 100 });
 });

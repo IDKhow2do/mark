@@ -1,9 +1,9 @@
 /**
  * [INPUT]: 依赖 dock 的落点、展开朝向与按压、pick 的开始 / 退出 / 文字开关 / 撤销、snip 的开始截图、projects 的当前项目、新建、复制与件数跳动、
- *           ui 的面板与审阅下拉开关、prefs 的开始标注与截图快捷键（提示里写它）、self 的部件登记、geometry 的把手排布，design 的玻璃珠、状态按钮、提示与件数角标，
+ *           ui 的面板与审阅下拉开关、prefs 的快捷键（提示里写现在的键，未设置不写）、self 的部件登记、geometry 的把手排布，design 的玻璃珠、状态按钮、提示与件数角标，
  *           NSH 的 Window、keymap、effect、signal、createMotion、LayoutAnimation。
  * [OUTPUT]: 提供 HandleWindow（常驻的把手窗口）、HandleBody（把手与按压换算，预览直接铺用）、Pill（把手本身，
- *           Stage 拿它画拖动影子，open 时是展开的样子，width 给收起途中的宽度，side 指定朝向，hop 时换朝向跳一下）、Morph（被边缘吸住时从胶囊变成细条的影子）、Tab（贴边细条，角上时贴墙的角不圆）、expanded（是否展开），holdHandle / collapseSoon（审阅下拉借用的停留计时）。
+ *           Stage 拿它画拖动影子，open 时是展开的样子，width 给收起途中的宽度，side 指定朝向，hop 时换朝向跳一下）、Morph（被边缘吸住时从胶囊变成细条的影子）、Tab（贴边细条，角上时贴墙的角不圆）、expanded（是否展开），holdHandle / collapseSoon（审阅下拉借用的停留计时），handOff / newGroup / toggleHistory（交出去、新建组、历史：按钮与全局快捷键共用）。
  * [POS]: Mark 唯一常驻屏幕的东西：一颗可拖的玻璃珠。收起时只有抓手与朱红的「标注」（角上是件数）；
  *        悬停朝有空的一侧弹开：标注、文字、截图 | 交出去、新建组、历史、撤销、审阅箭头。指针离开稍等再收起；
  *        审阅下拉开着时，指针在把手与下拉之间来回不收，两处都离开才一起收。没有系统菜单，提示是自绘的。
@@ -36,7 +36,7 @@ import type { Point } from "./os";
 import { picking, start, stop, textOn, toggleText, undo } from "./pick";
 import { copyPrompt, createProject, currentProject, lastMade, savedTick } from "./projects";
 import { Origin, part } from "./self";
-import { prefs } from "./prefs";
+import { keyLabel } from "./prefs";
 import { startSnip } from "./snip";
 import { closeLibrary, closeReview, library, notify, openLibrary, openReview, review, reviewEdit, UNDO } from "./ui";
 
@@ -78,17 +78,17 @@ function tipText(key: TipKey): { label: string; keys?: string } {
   const project = currentProject();
   switch (key) {
     case "mark":
-      return picking() ? { label: "退出标注", keys: "Esc" } : { label: "标注", keys: keymap.label(prefs().start) };
+      return picking() ? { label: "退出标注", keys: "Esc" } : { label: "标注", keys: keyLabel("start") };
     case "text":
-      return { label: textOn() ? "文字 · 开：拖动框文字" : "文字：拖动改为框文字" };
+      return { label: textOn() ? "文字 · 开：拖动框文字" : "文字：拖动改为框文字", keys: keyLabel("textMark") || undefined };
     case "snip":
-      return { label: "截图 · 标注、复制、钉在屏上", keys: keymap.label(prefs().shot) };
+      return { label: "截图 · 标注、复制、钉在屏上", keys: keyLabel("shot") || undefined };
     case "handoff":
-      return project?.items ? { label: `交出去 · 复制 ${project.items} 条的提示词` } : { label: "交出去 · 还没有批注" };
+      return { label: project?.items ? `交出去 · 复制 ${project.items} 条的提示词` : "交出去 · 还没有批注", keys: keyLabel("handOff") || undefined };
     case "newGroup":
-      return { label: "新建组" };
+      return { label: "新建组", keys: keyLabel("newGroup") || undefined };
     case "history":
-      return { label: "历史 · 当前组与全部项目" };
+      return { label: "历史 · 当前组与全部项目", keys: keyLabel("library") || undefined };
     case "undo":
       return lastMade() ? { label: `撤销第 ${lastMade()!.n} 条`, keys: keymap.label(UNDO) } : { label: "撤销 · 这次还没记下" };
     case "review":
@@ -98,19 +98,19 @@ function tipText(key: TipKey): { label: string; keys?: string } {
 
 // 「交出去」复制成功后亮一下对勾
 const copied = signal(false);
-async function handOff() {
+export async function handOff() {
   const project = currentProject();
   if (!project?.items) return notify("还没有批注可以交出去");
   if (!(await copyPrompt(project.path))) return;
   copied.set(true);
   setTimeout(() => copied.set(false), M.confirm);
 }
-function newGroup() {
+export function newGroup() {
   const made = createProject();
   if (made) notify(`新建组「${made.name}」，之后的批注记在这里`);
 }
 // 历史：直接打开当前组的文件夹页（左上角可回到全部项目）；没有当前组时打开项目列表
-const toggleHistory = () => (library() ? closeLibrary() : openLibrary(currentProject()?.path));
+export const toggleHistory = () => (library() ? closeLibrary() : openLibrary(currentProject()?.path));
 // 审阅：在把手下方列出当前组。拾取中下拉不接指针，所以先退出拾取再打开
 function toggleReview() {
   if (review()) return closeReview();

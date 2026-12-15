@@ -1,12 +1,16 @@
 /**
  * [INPUT]: 依赖 NSH 的 signal、Storage、keymap（快捷键的写法与显示）、platform，nsh/desktop 的 Application（开机启动）、GlobalShortcut、Window，
  *           os.ts 的 TalkKey 类型，ui 的固定快捷键 UNDO / PREFS。
- * [OUTPUT]: 提供 Prefs / DEFAULTS / prefs（设置：开始标注与截图的快捷键、按住说话的键、听写语言、更新渠道 Channel）、loadPrefs / savePrefs / resetPref，
+ * [OUTPUT]: 提供 Prefs / DEFAULTS / prefs（设置：快捷键 keys、按住说话的键、听写语言、更新渠道 Channel）、loadPrefs / savePrefs，
+ *           快捷键：GlobalKey / SnipKey / ShortcutName / Keys / KeyGroup、SHORTCUTS（十六项的分组与名字）、DEFAULT_KEYS、GLOBAL_KEYS / SNIP_KEYS、labelOf、isGlobal、
+ *           keyOf / keyLabel（现在的键与写给人看的键名，未设置为空串）、clearKey（清除）、resetKey（恢复默认，被占时写原因），
  *           settings / openSettings / closeSettings（设置窗口开关），recording / recordInto / takeStroke / cancelRecording / recordError（录快捷键），
- *           strokeOf（按键事件 → 快捷键写法）、canonical（比较用的规范写法）、conflictOf（与 Mark 自己的键、系统常用键冲突时给一句话），
- *           talkLabel / TALK_WHY（按住说话的键名与为什么只有 ⌃ 与 fn）、langsOf（听写语言按偏好排）、armShortcut（按设置注册系统级的开始标注或截图，改了即换）与 taken（被占用时的一句话）、
+ *           strokeOf（按键事件 → 快捷键写法）、canonical（比较用的规范写法）、conflictOf（分范围：全局的要带修饰键、不撞别的全局键、截图里的工具键、Mark 自己的键与系统常用键；
+ *           截图里的可单按，不撞别的工具键、截图里固定的键与全局键；冲突时给一句话），
+ *           talkLabel / TALK_WHY（按住说话的键名与为什么只有 ⌃ 与 fn）、langsOf（听写语言按偏好排）、armShortcut（按设置注册一个全局快捷键，改了即换，未设置不注册）与 taken（被占用时的一句话）、
  *           loginItem / useLoginItem（开机启动的读写，预览换成替身）。
- * [POS]: 设置的状态与规则，不画界面（Settings.tsx 画）。持久化在 Storage "mark.settings"；根目录不在这里（root.ts 写进系统层的设置）。
+ * [POS]: 设置的状态与规则，不画界面（Settings.tsx 画）。持久化在 Storage "mark.settings"（快捷键在 keys 里；旧版最外层的 start / shot 照读）；根目录不在这里（root.ts 写进系统层的设置）。
+ *        全局快捷键八个：开始标注、文字标注、截图、截图并钉住、钉住剪贴板里的图、交出去、新建组、打开项目面板（后四个默认不设）；截图里的工具键七个（默认首字母）。
  *        录快捷键时 Mark 的应用内快捷键都让给录制（Mark.tsx 的 appKey 先问 recording），系统级的快捷键暂时注销，录完再按新的注册。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
@@ -17,22 +21,84 @@ import { PREFS, UNDO } from "./ui";
 
 export type Lang = "zh-CN" | "en-US";
 export type Channel = "stable" | "nightly"; // 更新渠道：正式版（v* 发布）、每夜版（main 上每次推送）
-export type Prefs = { start: string; shot: string; talk: TalkKey; lang: Lang; channel: Channel };
-// 系统级快捷键：开始标注与截图，录制、冲突与注册都按名字走
-export type ShortcutName = "start" | "shot";
-// 截图默认 ⌥⌘A（Windows Ctrl+Alt+A）：与开始标注 ⌥⌘M 同一组修饰键，好记；A 是国内截图工具的老习惯（QQ、微信在 Windows 上就是 Ctrl+Alt+A）；
-// 不碰系统截屏的 ⇧⌘3/4/5，也不撞微信在 Mac 上的 ⌃⌘A
-export const DEFAULTS: Prefs = { start: "mod+alt+m", shot: "mod+alt+a", talk: "control", lang: "zh-CN", channel: "stable" };
+// ============================================================================
+//  快捷键：两种范围。全局的在任何应用里都能按（系统级注册）；截图里的只在截图时按（应用内，可以不带修饰键）。
+//  录制、冲突、清除与恢复默认都按名字走；空串为「未设置」
+// ============================================================================
+export type GlobalKey = "start" | "textMark" | "shot" | "shotPin" | "pinClip" | "handOff" | "newGroup" | "library";
+export type SnipKey = "shape" | "arrow" | "pen" | "text" | "number" | "mosaic" | "eraser" | "snipMark";
+export type ShortcutName = GlobalKey | SnipKey;
+export type Keys = Record<ShortcutName, string>;
+export type KeyGroup = "mark" | "shot" | "project" | "snip";
+// 设置里的排法：分组与名字。截图里的七个与工具条同序
+export const SHORTCUTS: { name: ShortcutName; label: string; group: KeyGroup }[] = [
+  { name: "start", label: "开始标注", group: "mark" },
+  { name: "textMark", label: "文字标注", group: "mark" },
+  { name: "shot", label: "截图", group: "shot" },
+  { name: "shotPin", label: "截图并钉住", group: "shot" },
+  { name: "pinClip", label: "钉住剪贴板里的图", group: "shot" },
+  { name: "handOff", label: "交出去", group: "project" },
+  { name: "newGroup", label: "新建组", group: "project" },
+  { name: "library", label: "打开项目面板", group: "project" },
+  { name: "shape", label: "形状", group: "snip" },
+  { name: "arrow", label: "箭头", group: "snip" },
+  { name: "pen", label: "画笔", group: "snip" },
+  { name: "text", label: "文字", group: "snip" },
+  { name: "number", label: "编号", group: "snip" },
+  { name: "mosaic", label: "打码", group: "snip" },
+  { name: "eraser", label: "橡皮擦", group: "snip" },
+  { name: "snipMark", label: "批注这张图", group: "snip" },
+];
+const LABELS = Object.fromEntries(SHORTCUTS.map((k) => [k.name, k.label])) as Record<ShortcutName, string>;
+export const labelOf = (name: ShortcutName) => LABELS[name];
+export const isGlobal = (name: ShortcutName) => SHORTCUTS.find((k) => k.name === name)!.group !== "snip";
+export const GLOBAL_KEYS = SHORTCUTS.filter((k) => k.group !== "snip").map((k) => k.name as GlobalKey);
+export const SNIP_KEYS = SHORTCUTS.filter((k) => k.group === "snip").map((k) => k.name as SnipKey);
+
+export type Prefs = { keys: Keys; talk: TalkKey; lang: Lang; channel: Channel };
+// 默认：开始标注 ⌥⌘M；截图 ⌥⌘A（Windows Ctrl+Alt+A）：同一组修饰键，好记；A 是国内截图工具的老习惯（QQ、微信在 Windows 上就是 Ctrl+Alt+A），
+// 不碰系统截屏的 ⇧⌘3/4/5，也不撞微信在 Mac 上的 ⌃⌘A。文字标注、截图并钉住是它俩再加 ⇧。
+// 钉住剪贴板、交出去、新建组、打开项目面板先不设：顺手的 ⌥⌘V / ⌥⌘C / ⌥⌘P / ⌥⌘L 都是访达或常用应用自己的键，全局一占就把它们挡了。
+// 截图里的工具按首字母：R 矩形（形状）、A 箭头、P 画笔、T 文字、N 编号、M 打码、E 橡皮擦；批注这张图是 ⌘↩（回车是复制，加 ⌘ 是「记成一条」）
+export const DEFAULT_KEYS: Keys = {
+  start: "mod+alt+m",
+  textMark: "alt+shift+mod+m",
+  shot: "mod+alt+a",
+  shotPin: "alt+shift+mod+a",
+  pinClip: "",
+  handOff: "",
+  newGroup: "",
+  library: "",
+  shape: "r",
+  arrow: "a",
+  pen: "p",
+  text: "t",
+  number: "n",
+  mosaic: "m",
+  eraser: "e",
+  snipMark: "mod+enter",
+};
+export const DEFAULTS: Prefs = { keys: DEFAULT_KEYS, talk: "control", lang: "zh-CN", channel: "stable" };
 const KEY = "mark.settings";
 const mac = platform.os === "macos";
 
 export const prefs = signal<Prefs>(DEFAULTS);
 
+// 读快捷键：从默认出发逐个换上存下的；空串（未设置）照收，与已排好的冲突就留默认。旧版把开始标注与截图存在最外层
+function validKeys(p: Record<string, unknown>): Keys {
+  const saved = (p.keys && typeof p.keys === "object" ? p.keys : {}) as Record<string, unknown>;
+  const keys = { ...DEFAULT_KEYS };
+  for (const { name } of SHORTCUTS) {
+    const want = saved[name] ?? (name === "start" || name === "shot" ? p[name] : undefined);
+    if (typeof want !== "string" || canonical(want) === canonical(keys[name] || "+")) continue;
+    if (want === "") keys[name] = "";
+    else if (!conflictIn(keys, want, name)) keys[name] = canonical(want);
+  }
+  return keys;
+}
 function valid(raw: unknown): Partial<Prefs> {
   const p = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
-  const out: Partial<Prefs> = {};
-  if (typeof p.start === "string" && p.start && !conflictOf(p.start, "start")) out.start = p.start;
-  if (typeof p.shot === "string" && p.shot && !conflictOf(p.shot, "shot") && canonical(p.shot) !== canonical(out.start ?? DEFAULTS.start)) out.shot = p.shot;
+  const out: Partial<Prefs> = { keys: validKeys(p) };
   if (p.talk === "control" || (p.talk === "fn" && mac)) out.talk = p.talk;
   if (p.lang === "zh-CN" || p.lang === "en-US") out.lang = p.lang;
   if (p.channel === "stable" || p.channel === "nightly") out.channel = p.channel;
@@ -53,7 +119,24 @@ export function savePrefs(patch: Partial<Prefs>) {
   prefs.set(next);
   void Storage.setItem(KEY, JSON.stringify(next));
 }
-export const resetPref = (name: keyof Prefs) => savePrefs({ [name]: DEFAULTS[name] });
+export const keyOf = (name: ShortcutName) => prefs().keys[name];
+// 写给人看的键名；未设置为空串
+export const keyLabel = (name: ShortcutName) => (keyOf(name) ? keymap.label(keyOf(name)) : "");
+const saveKey = (name: ShortcutName, stroke: string) => savePrefs({ keys: { ...prefs().keys, [name]: stroke } });
+// 清除：这一项变成未设置
+export function clearKey(name: ShortcutName) {
+  if (recording() === name) cancelRecording();
+  recordError.set(null);
+  saveKey(name, "");
+}
+// 恢复默认：默认的键已被别的项占了就不换，写一句为什么
+export function resetKey(name: ShortcutName) {
+  const want = DEFAULT_KEYS[name];
+  const why = want ? conflictOf(want, name) : null;
+  if (why) return void recordError.set({ name, text: `默认的 ${keymap.label(want)} ${why}` });
+  recordError.set(null);
+  saveKey(name, want);
+}
 
 // ---- 设置窗口开关 ----
 export const settings = signal(false);
@@ -135,20 +218,34 @@ const SYSTEM_WIN: [string, string][] = [
   ["mod+c", "复制"], ["mod+x", "剪切"], ["mod+a", "全选"], ["mod+s", "保存"], ["mod+f", "查找"], ["mod+n", "新建"], ["mod+o", "打开"], ["mod+p", "打印"], ["mod+w", "关闭"], ["mod+y", "重做"],
   ["mod+tab", "切换标签页"], ["mod+space", "切换输入法"], ["shift+mod", "切换输入法"], ["alt+shift", "切换输入法"],
 ];
-// 系统级快捷键的名字与现在的写法：录一个时要避开其余几个
-const LABELS: Record<ShortcutName, string> = { start: "开始标注", shot: "截图" };
+// 截图里固定的键：收尾、撤销重做、挪选区、Esc
+const SNIP_FIXED: [string, string][] = [
+  ["escape", "放弃"], ["enter", "复制"], ["mod+c", "复制"], ["mod+s", "存进当前组"], ["shift+mod+s", "另存为"], [UNDO, "撤销"], ["shift+mod+z", "重做"],
+  ["left", "挪选区"], ["right", "挪选区"], ["up", "挪选区"], ["down", "挪选区"],
+  ["shift+left", "挪选区"], ["shift+right", "挪选区"], ["shift+up", "挪选区"], ["shift+down", "挪选区"],
+];
 
 /** stroke 不能用时给一句为什么；能用为 null。name 为正在录的那一个（它现在的写法不算冲突）。 */
-export function conflictOf(stroke: string, name: ShortcutName): string | null {
+export const conflictOf = (stroke: string, name: ShortcutName) => conflictIn(prefs().keys, stroke, name);
+function conflictIn(keys: Keys, stroke: string, name: ShortcutName): string | null {
   const c = canonical(stroke);
   const parts = c.split("+");
   const key = parts.pop()!;
   if (!key || ORDER.includes(key)) return "还差一个主键";
   if (!mac && parts.includes("cmd")) return "Win 键的组合归系统";
-  if (!parts.some((m) => m === "mod" || m === "ctrl" || m === "alt"))
+  const global = isGlobal(name);
+  if (global && !parts.some((m) => m === "mod" || m === "ctrl" || m === "alt"))
     return mac ? "要带 ⌘、⌥ 或 ⌃：单按一个键会挡住打字" : "要带 Ctrl 或 Alt：单按一个键会挡住打字";
-  for (const [other, label] of Object.entries(LABELS) as [ShortcutName, string][])
-    if (other !== name && canonical(prefs()[other]) === c) return `已是 Mark 的「${label}」`;
+  // 同一范围里不能重；全局的在截图时也有效，所以截图里的也不能与全局的重
+  for (const { name: other, label } of SHORTCUTS)
+    if (other !== name && keys[other] && canonical(keys[other]) === c && (isGlobal(other) || !global))
+      return isGlobal(other) === global ? `已是 Mark 的「${label}」` : `已是 Mark 全局的「${label}」`;
+  if (!global) {
+    for (const [s, label] of SNIP_FIXED) if (canonical(s) === c) return `截图里已是「${label}」`;
+    return null;
+  }
+  // 全局的也不能挡住截图里的工具键（截图时按了会变成全局动作）
+  for (const other of SNIP_KEYS) if (keys[other] && canonical(keys[other]) === c) return `截图里已是「${LABELS[other]}」`;
   for (const [s, label] of OWN) if (canonical(s) === c) return `已是${label}`;
   for (const [s, label] of mac ? SYSTEM_MAC : SYSTEM_WIN) if (canonical(s) === c) return `与系统的「${label}」冲突`;
   return null;
@@ -183,7 +280,7 @@ export function takeStroke(stroke: string): boolean {
   }
   recordError.set(null);
   recording.set(null);
-  savePrefs({ [name]: canonical(stroke) });
+  saveKey(name, canonical(stroke));
   return true;
 }
 
@@ -197,19 +294,26 @@ export const LANG_LABEL: Record<Lang, string> = { "zh-CN": "中文", "en-US": "E
 export const langsOf = (lang: Lang): string[] => [lang, ...(["zh-CN", "en-US"] as Lang[]).filter((l) => l !== lang)];
 
 // ============================================================================
-//  系统级快捷键（开始标注、截图）：按设置注册；改了就换；录制中先让出来
+//  全局快捷键：按设置注册；改了就换；未设置就不注册；录制中先让出来
 // ============================================================================
 
 // 注册失败时的一句话（按名字），设置里与提示条都用
 export const taken = signal<Partial<Record<ShortcutName, string>>>({});
-const FALLBACK: Record<ShortcutName, string> = { start: "点把手开始", shot: "点把手上的截图" };
-/** 注册 prefs()[name]。返回 sync（按设置重新注册）与 stop。只在正式运行（global）时调用。 */
-export function armShortcut(name: ShortcutName, run: () => void, report: (text: string) => void) {
+const FALLBACK: Partial<Record<GlobalKey, string>> = {
+  start: "点把手开始",
+  textMark: "点把手上的文字",
+  shot: "点把手上的截图",
+  handOff: "点把手上的交出去",
+  newGroup: "点把手上的新建组",
+  library: "点把手上的历史",
+};
+/** 注册 prefs().keys[name]。返回 sync（按设置重新注册）与 stop。只在正式运行（global）时调用。 */
+export function armShortcut(name: GlobalKey, run: () => void, report: (text: string) => void) {
   let alive = true;
   let held: string | null = null;
   let busy = Promise.resolve();
   const sync = () => {
-    const want = recording() ? null : prefs()[name];
+    const want = recording() ? null : prefs().keys[name] || null;
     busy = busy.then(async () => {
       if (!alive || want === held) return;
       if (held) GlobalShortcut.unregister(held);
@@ -221,7 +325,7 @@ export function armShortcut(name: ShortcutName, run: () => void, report: (text: 
         taken.set({ ...taken(), [name]: "" });
       } else {
         taken.set({ ...taken(), [name]: `${keymap.label(want)} 被别的应用占用了` });
-        report(`${keymap.label(want)} 被占用，${FALLBACK[name]}`);
+        report(`${keymap.label(want)} 被占用，${FALLBACK[name] ?? "在设置里换一个"}`);
       }
     });
   };

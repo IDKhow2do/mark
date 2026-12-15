@@ -1,8 +1,11 @@
 /**
- * [INPUT]: 依赖 snip 的截图状态与动作、ink 的 drawShapes 与工具类型、design 的颜色、INK 与组件（ToolButton、Separator、paper）、geometry 的 clamp / toLocal，
+ * [INPUT]: 依赖 snip 的截图状态与动作（工具、各工具的样式、最近颜色、二级菜单）、ink 的 drawShapes、KINDS 与 badgeText、prefs 的 keyLabel（提示里写现在的工具键与批注键）、
+ *           design 的颜色、INK、状态与组件（ToolButton、Icon、Separator、Tip、paper、enter、springy、STATE）、geometry 的 clamp / toLocal，
  *           system 的 takeKeyboard，NSH 的 Canvas、Image、Input、Text、View、effect、untracked 与 nsh/desktop 的 Window。
  * [OUTPUT]: 提供 SnipWindow（截图层：盖住指针所在那块屏的一扇窗）、SnipLayer（单屏内容，预览直接铺用）、BAR（工具条的大小）、barAt（工具条放哪）。
- * [POS]: 截图的界面。画冻结的那一屏、选区外压暗、选区边框与八个把手、像素尺寸、标注（与导出同一个 drawShapes）、文字输入、工具条；
+ * [POS]: 截图的界面。画冻结的那一屏、选区外压暗、选区边框与八个把手、像素尺寸、标注（与导出同一个 drawShapes）、文字输入、工具条、二级菜单与按钮提示；
+ *        工具条分三区（画：六个工具各带 ⌄ | 改：橡皮擦、撤销、重做 | 出：放弃、钉住、另存为、存进当前组、批注、复制；批注与复制是淡朱红底，一眼看得见），按钮位置在这里算好（layout），提示与菜单按它对齐；
+ *        样式、颜色与粗细在各工具的二级菜单里（Mark 自绘，从工具条那一侧浮出），条上只在拿着的工具右下角露当前颜色；
  *        判断都交给 snip.ts。还没选时悬停吸附的窗口或控件描一圈并露出尺寸，底部一句怎么用。
  *        截图层与拾取层一样是不激活应用的面板：focus 后请系统层把它定为键盘窗口（打字、Esc、⌘C），前台仍是原应用。
  *        冻结的画面还在路上时（系统层写原图要一会儿）底下是活的屏幕，压暗照样盖着，看起来一样。
@@ -11,16 +14,16 @@
 import { Canvas, computed, effect, Image, signal, Text, untracked, View, type JSX } from "nsh";
 import { Input } from "nsh/base";
 import { Window } from "nsh/desktop";
-import { C, F, INK, M, paper, R, Separator, SP, T, ToolButton, Z, type Glyph } from "./design";
+import { C, enter, F, Icon, INK, M, paper, R, Separator, SP, springy, STATE, T, Tip, ToolButton, Z, type Glyph } from "./design";
 import { clamp, toLocal, type Screen } from "./geometry";
-import { drawShapes, type Size, type Tool } from "./ink";
+import { badgeText, drawShapes, KINDS, type Kind, type Shape, type Size, type Tool } from "./ink";
+import { keyLabel } from "./prefs";
 import type { Point, Rect } from "./os";
 import {
   busy,
   canRedo,
   canUndo,
   closeSnip,
-  color,
   commitText,
   dragging,
   drawing,
@@ -29,37 +32,89 @@ import {
   handlesOf,
   hoverRect,
   keyTick,
+  menu,
   pickTool,
+  recent,
   pixelSize,
   redoInk,
   sel,
   session,
+  setStyle,
   shapes,
-  size,
   snipDown,
   snipDrag,
   snipHover,
   snipUp,
+  styles,
+  toggleMenu,
   tool,
   typing,
   undoInk,
   type Handle,
+  type Pick,
 } from "./snip";
 import { osAsync } from "./system";
 
-const TOOLS: { id: Tool; glyph: Glyph; label: string }[] = [
-  { id: "rect", glyph: "square", label: "矩形" },
-  { id: "arrow", glyph: "arrow", label: "箭头" },
-  { id: "pen", glyph: "penLine", label: "画笔" },
-  { id: "marker", glyph: "marker", label: "荧光笔" },
-  { id: "text", glyph: "text", label: "文字" },
-  { id: "number", glyph: "numbered", label: "编号" },
-  { id: "mosaic", glyph: "mosaic", label: "打码" },
+// ============================================================================
+//  工具条：三区，中间一道发丝线隔开。画（六个工具，每个旁边一个 ⌄ 开二级菜单）| 改（橡皮擦、撤销、重做）| 出（放弃、钉住、另存为、存进当前组、复制）。
+//  样式、颜色与粗细都在各工具的二级菜单里；条上只在拿着的工具右下角露一个当前颜色的小点。
+//  各按钮的位置在这里算好（绝对定位），提示与二级菜单按同一套位置对齐
+// ============================================================================
+const TOOLS: { id: Tool; label: string }[] = [
+  { id: "shape", label: "形状" },
+  { id: "arrow", label: "箭头" },
+  { id: "pen", label: "画笔" },
+  { id: "text", label: "文字" },
+  { id: "number", label: "编号" },
+  { id: "mosaic", label: "打码" },
 ];
+// 每种样式的名字与条上的图标（图标随样式换：拿着椭圆就是圆）
+const KIND: Record<Kind, { label: string; glyph: Glyph }> = {
+  rect: { label: "矩形", glyph: "square" },
+  round: { label: "圆角矩形", glyph: "squircle" },
+  ellipse: { label: "椭圆", glyph: "circle" },
+  line: { label: "直线", glyph: "slash" },
+  single: { label: "箭头", glyph: "arrow" },
+  double: { label: "双向箭头", glyph: "arrow" },
+  curve: { label: "弯箭头", glyph: "arrow" },
+  taper: { label: "渐粗箭头", glyph: "arrow" },
+  pen: { label: "画笔", glyph: "penLine" },
+  marker: { label: "荧光笔", glyph: "marker" },
+  plain: { label: "文字", glyph: "text" },
+  label: { label: "带底文字", glyph: "text" },
+  solid: { label: "实心编号", glyph: "numbered" },
+  ring: { label: "空心编号", glyph: "numbered" },
+  letter: { label: "字母编号", glyph: "numbered" },
+  mosaic: { label: "马赛克", glyph: "mosaic" },
+  blur: { label: "模糊", glyph: "droplet" },
+};
 const BUTTON = 28; // 面板里的方钮（ToolButton 默认大小）
-const SWATCH = 18;
-// 工具条：7 个工具、6 种颜色、3 档粗细、撤销重做、放弃与 4 个收尾动作，4 道分隔线
-export const BAR = { w: 16 * BUTTON + 9 * SWATCH + 4 * (1 + 2 * SP.s4) + 27 * SP.s2 + 2 * SP.s4 + 2, h: BUTTON + 2 * SP.s4 + 2 };
+const MORE = 14; // 工具旁的 ⌄
+const SEP = { h: 18, gap: SP.s8 }; // 分区的发丝线：高、两边留白
+type Slot = { id: string; x: number; w: number };
+// 按钮从左到右的位置（相对工具条内沿）
+function layout(): { slots: Slot[]; w: number } {
+  const slots: Slot[] = [];
+  let x = SP.s4;
+  const put = (id: string, w: number, after: number) => {
+    slots.push({ id, x, w });
+    x += w + after;
+  };
+  TOOLS.forEach((t, i) => {
+    put(t.id, BUTTON, 0);
+    put(t.id + "-more", MORE, i === TOOLS.length - 1 ? 0 : SP.s4);
+  });
+  x += SEP.gap;
+  put("sep-1", 1, SEP.gap);
+  for (const id of ["eraser", "undo", "redo"]) put(id, BUTTON, id === "redo" ? 0 : SP.s2);
+  x += SEP.gap;
+  put("sep-2", 1, SEP.gap);
+  for (const id of ["cancel", "pin", "saveAs", "save", "mark", "copy"]) put(id, BUTTON, id === "copy" ? 0 : SP.s2);
+  return { slots, w: x + SP.s4 };
+}
+const LAYOUT = layout();
+const slotOf = (id: string) => LAYOUT.slots.find((k) => k.id === id)!;
+export const BAR = { w: LAYOUT.w + 2, h: BUTTON + 2 * SP.s4 + 2 };
 const GAP = SP.s8; // 工具条、尺寸签与选区之间
 const CHIP = { h: 22 };
 
@@ -138,81 +193,325 @@ function Chip(p: { at: Point; text: string; id: string }) {
   );
 }
 
-// 颜色与粗细：小圆点，选中的描一圈
-function Swatch(p: { id: string; on: boolean; label: string; onPress: () => void; children: JSX.Element }) {
+// ---- 工具条上的按钮提示：停 tip 这么久才出，写名字与现在的快捷键（设置里改了就跟着换） ----
+type TipText = { id: string; label: string; keys?: string };
+const tipOn = signal<TipText | null>(null);
+let tipTimer: number | undefined;
+const hint = (text: () => TipText) => (inside: boolean) => {
+  clearTimeout(tipTimer);
+  if (inside) tipTimer = setTimeout(() => tipOn.set(text()), M.tip);
+  else if (tipOn()?.id === text().id) tipOn.set(null);
+};
+const keysOf = (k: Parameters<typeof keyLabel>[0]) => keyLabel(k) || undefined;
+
+// 工具：图标随样式换；拿着时右下角一个当前颜色的小点
+function ToolSlot(p: { t: Tool; label: string }) {
+  const st = () => styles()[p.t];
+  const on = () => tool() === p.t;
+  const tip = () => ({ id: p.t, label: KIND[st().kind].label === p.label ? p.label : `${p.label} · ${KIND[st().kind].label}`, keys: keysOf(p.t) });
+  return (
+    <ToolButton id={"snip-" + p.t} name={KIND[st().kind].glyph} label={p.label} on={on()} action={() => pickTool(p.t)} onHover={hint(tip)}>
+      {on() && p.t !== "mosaic" ? (
+        <View
+          testID={`snip-${p.t}-dot`}
+          accessibilityLabel={st().color}
+          style={{
+            position: "absolute",
+            right: SP.s2 + 1,
+            bottom: SP.s2 + 1,
+            width: Z.dot,
+            height: Z.dot,
+            borderRadius: R.pill,
+            backgroundColor: st().color,
+            borderWidth: 1,
+            borderColor: st().color === C.inverse ? C.lineStrong : C.paper,
+            pointerEvents: "none",
+          }}
+        />
+      ) : null}
+    </ToolButton>
+  );
+}
+// 工具旁的 ⌄：开这个工具的二级菜单
+function MoreSlot(p: { t: Tool; label: string }) {
+  const on = () => menu() === p.t;
+  return (
+    <View
+      testID={`snip-${p.t}-more`}
+      role="button"
+      accessibilityLabel={`${p.label}的样式`}
+      accessibilityState={{ expanded: on() }}
+      onPress={() => {
+        tipOn.set(null);
+        toggleMenu(p.t);
+      }}
+      onMouseEnter={() => hint(() => ({ id: p.t + "-more", label: `${p.label}的样式、颜色与粗细` }))(true)}
+      onMouseLeave={() => hint(() => ({ id: p.t + "-more", label: "" }))(false)}
+      style={{
+        ...springy("snappy"),
+        width: MORE,
+        height: BUTTON,
+        borderRadius: R.button - 2,
+        alignItems: "center",
+        justifyContent: "center",
+        cursor: "pointer",
+        backgroundColor: on() ? STATE.on.surface : STATE.rest.surface,
+      }}
+      hoverStyle={{ backgroundColor: on() ? STATE.on.surface : STATE.hover.surface }}
+      activeStyle={{ backgroundColor: STATE.pressed.surface }}
+    >
+      <Icon name="chevronDown" size={Z.iconSm - 4} color={on() ? STATE.on.ink : C.meta} />
+    </View>
+  );
+}
+
+// 出：批注挨着复制，淡朱红底，一眼看得见；复制是终点（朱红实底）
+const OUT: { id: string; glyph: Glyph; label: string; keys?: () => string | undefined; run: () => void; on?: boolean; strong?: boolean }[] = [
+  { id: "cancel", glyph: "close", label: "放弃", keys: () => "Esc", run: closeSnip },
+  { id: "pin", glyph: "pin", label: "钉在屏上", run: () => void finish("pin") },
+  { id: "saveAs", glyph: "download", label: "另存为…", keys: () => "⇧⌘S", run: () => void finish("saveAs") },
+  { id: "save", glyph: "folderInput", label: "存进当前组（只存图）", keys: () => "⌘S", run: () => void finish("save") },
+  { id: "mark", glyph: "pen", label: "批注 · 记成一条，接着写一句", keys: () => keysOf("snipMark"), run: () => void finish("mark"), on: true },
+  { id: "copy", glyph: "check", label: "复制", keys: () => "回车 或 ⌘C", run: () => void finish("copy"), on: true, strong: true },
+];
+
+function Toolbar(p: { at: Point }) {
+  const abs = (id: string) => ({ position: "absolute" as const, left: slotOf(id).x, top: SP.s4 });
+  const sep = (id: string) => (
+    <View style={{ position: "absolute", left: slotOf(id).x, top: (BAR.h - 2 - SEP.h) / 2 }}>
+      <Separator vertical length={SEP.h} />
+    </View>
+  );
+  const tipOf = (id: string, label: string, keys?: string) => hint(() => ({ id, label, keys }));
+  return (
+    <View
+      testID="snip-bar"
+      onPress={() => {}}
+      style={{ ...paper(R.button + 2), position: "absolute", left: p.at.x, top: p.at.y, width: BAR.w, height: BAR.h }}
+    >
+      {TOOLS.map((t) => (
+        <>
+          <View style={abs(t.id)}>
+            <ToolSlot t={t.id} label={t.label} />
+          </View>
+          <View style={abs(t.id + "-more")}>
+            <MoreSlot t={t.id} label={t.label} />
+          </View>
+        </>
+      ))}
+      {sep("sep-1")}
+      <View style={abs("eraser")}>
+        <ToolButton id="snip-eraser" name="eraser" label="橡皮擦" on={tool() === "eraser"} action={() => pickTool("eraser")} onHover={hint(() => ({ id: "eraser", label: "橡皮擦 · 点哪一笔擦哪一笔", keys: keysOf("eraser") }))} />
+      </View>
+      <View style={abs("undo")}>
+        <ToolButton id="snip-undo" name="undo" label="撤销" disabled={!canUndo() && !typing()} action={undoInk} onHover={tipOf("undo", "撤销", "⌘Z")} />
+      </View>
+      <View style={abs("redo")}>
+        <ToolButton id="snip-redo" name="redo" label="重做" disabled={!canRedo()} action={redoInk} onHover={tipOf("redo", "重做", "⇧⌘Z")} />
+      </View>
+      {sep("sep-2")}
+      {OUT.map((o) => (
+        <View style={abs(o.id)}>
+          <ToolButton
+            id={"snip-" + o.id}
+            name={o.glyph}
+            label={o.label}
+            on={o.on}
+            strong={o.strong}
+            disabled={o.id !== "cancel" && busy()}
+            action={() => {
+              tipOn.set(null);
+              o.run();
+            }}
+            onHover={hint(() => ({ id: o.id, label: o.label, keys: o.keys?.() }))}
+          />
+        </View>
+      ))}
+    </View>
+  );
+}
+
+// ============================================================================
+//  二级菜单：Mark 自己画的一块纸，从工具条那一侧浮出（与其他浮层同一个弹簧）。
+//  一行样式（形状另有实心），一行粗细，两行颜色（十二色），最近用过的颜色一行；点了就换，菜单不收，点画面或 Esc 收起
+// ============================================================================
+const SWATCH = 22;
+const MENU = { pad: SP.s12, row: BUTTON, gap: SP.s8 };
+const MENU_W = 2 * MENU.pad + 6 * SWATCH + 5 * SP.s4 + 2;
+// 粗细这一行写什么：线宽、文字字号、编号大小、马赛克格子；模糊没有粗细
+const sizeRow = (t: Tool, kind: Kind) => !(t === "mosaic" && kind === "blur");
+const colorRows = (t: Tool) => t !== "mosaic";
+function menuHeight(t: Tool): number {
+  const st = styles()[t];
+  const kinds = KINDS[t].length > 1;
+  const rows = [kinds ? MENU.row : 0, sizeRow(t, st.kind) ? SWATCH : 0, colorRows(t) ? 2 * SWATCH + SP.s4 : 0, colorRows(t) && recent().length ? Z.tip / 2 + SP.s4 + SWATCH : 0].filter(
+    (h) => h > 0,
+  );
+  // 行与行之间一道发丝线，上下各留 gap
+  return 2 * MENU.pad + rows.reduce((a, b) => a + b, 0) + (rows.length - 1) * (2 * MENU.gap + 1) + 2;
+}
+
+// 菜单里的一格：选中的描一圈墨色
+function Option(p: { id: string; label: string; on: boolean; onPress: () => void; w?: number; children: JSX.Element }) {
+  const w = p.w ?? SWATCH;
   return (
     <View
       testID={p.id}
-      role="button"
+      role="radio"
       accessibilityLabel={p.label}
-      accessibilityState={{ selected: p.on }}
+      accessibilityState={{ checked: p.on }}
+      tooltip={p.label}
       onPress={p.onPress}
       style={{
-        width: SWATCH,
-        height: SWATCH,
-        borderRadius: R.pill,
+        ...springy("snappy"),
+        width: w,
+        height: w,
+        borderRadius: w > SWATCH ? R.button - 2 : R.pill,
         alignItems: "center",
         justifyContent: "center",
         borderWidth: 1.5,
         borderColor: p.on ? C.ink : C.transparent,
+        backgroundColor: p.on && w > SWATCH ? STATE.on.surface : C.transparent,
         cursor: "pointer",
       }}
+      hoverStyle={{ backgroundColor: w > SWATCH ? STATE.hover.surface : C.transparent, borderColor: p.on ? C.ink : C.lineStrong }}
     >
       {p.children}
     </View>
   );
 }
-const SIZE_LABEL = ["细", "中", "粗"];
-
-function Toolbar(p: { at: Point }) {
-  const sep = () => <Separator vertical length={18} inset={SP.s4} />;
+// 样式小样：箭头、编号与文字的几种看图标分不出，用同一个 drawShapes 画一个小的
+const SAMPLE = 20;
+function sample(t: Tool, kind: Kind, color: string): Shape[] {
+  const base = { tool: t, kind, color, size: 0 as Size, fill: false };
+  if (t === "arrow") return [{ ...base, points: [{ x: 3, y: 17 }, { x: 17, y: 3 }] }];
+  if (t === "number") return [{ ...base, points: [{ x: SAMPLE / 2, y: SAMPLE / 2 }], n: 1 }];
+  return [{ ...base, points: [{ x: 3, y: 2 }], text: "文" }];
+}
+function KindIcon(p: { t: Tool; kind: Kind; color: string }) {
+  if (p.t === "arrow" || p.t === "number" || p.t === "text")
+    return (
+      <Canvas
+        style={{ width: SAMPLE, height: SAMPLE, pointerEvents: "none" }}
+        draw={(cx) => {
+          if (p.t === "number") {
+            // 小样里编号要缩一点才放得下
+            cx.translate(SAMPLE / 2, SAMPLE / 2);
+            cx.scale(0.85, 0.85);
+            cx.translate(-SAMPLE / 2, -SAMPLE / 2);
+          }
+          drawShapes(cx, sample(p.t, p.kind, p.color), { x: 0, y: 0 });
+        }}
+      />
+    );
+  return <Icon name={KIND[p.kind].glyph} size={Z.iconSm + 2} color={p.color} />;
+}
+const SIZES: Size[] = [0, 1, 2, 3];
+const SIZE_LABEL = ["细", "中", "粗", "特粗"];
+function SizeMark(p: { t: Tool; k: Size }) {
+  if (p.t === "text")
+    return <Text style={{ fontFamily: F.ui, fontSize: T.meta + 2 * p.k, color: C.ink, fontWeight: T.semibold, pointerEvents: "none" }}>A</Text>;
+  const d = p.t === "number" ? 6 + 2 * p.k : p.t === "mosaic" ? 5 + 3 * p.k : INK.widths[p.k]! + 2;
+  return <View style={{ width: d, height: d, borderRadius: p.t === "mosaic" ? R.dot : R.pill, backgroundColor: C.ink, pointerEvents: "none" }} />;
+}
+function Row(p: { children: JSX.Element; h: number }) {
+  return <View style={{ flexDirection: "row", alignItems: "center", gap: SP.s4, height: p.h }}>{p.children}</View>;
+}
+function Menu(p: { t: Tool; at: Pop }) {
+  const t = p.t;
+  const st = () => styles()[t];
+  const motion = enter(4 * p.at.from, 0.98);
+  const line = () => <Separator inset={0} />;
+  const swatch = (c: string, id: string, label: string) => (
+    <Option id={id} label={label} on={st().color === c} onPress={() => setStyle(t, { color: c })}>
+      <View style={{ width: SWATCH - 8, height: SWATCH - 8, borderRadius: R.pill, backgroundColor: c, borderWidth: 1, borderColor: C.line, pointerEvents: "none" }} />
+    </Option>
+  );
+  const name = TOOLS.find((x) => x.id === t)!.label;
   return (
     <View
-      testID="snip-bar"
+      testID="snip-menu"
+      accessibilityLabel={`${name}的样式`}
       onPress={() => {}}
-      style={{
-        ...paper(R.button + 2),
-        position: "absolute",
-        left: p.at.x,
-        top: p.at.y,
-        width: BAR.w,
-        height: BAR.h,
-        flexDirection: "row",
-        alignItems: "center",
-        gap: SP.s2,
-        paddingHorizontal: SP.s4,
-      }}
+      style={{ ...paper(R.card), ...motion, position: "absolute", left: p.at.x, top: p.at.top, bottom: p.at.bottom, width: MENU_W, padding: MENU.pad, gap: MENU.gap }}
     >
-      {TOOLS.map((t) => (
-        <ToolButton id={"snip-" + t.id} name={t.glyph} label={t.label} tip on={tool() === t.id} action={() => pickTool(t.id)} />
-      ))}
-      {sep()}
-      {INK.colors.map((c, i) => (
-        <Swatch id={"snip-color-" + i} label={"颜色 " + (i + 1)} on={color() === c} onPress={() => color.set(c)}>
-          <View style={{ width: SWATCH - 6, height: SWATCH - 6, borderRadius: R.pill, backgroundColor: c, borderWidth: 1, borderColor: C.line }} />
-        </Swatch>
-      ))}
-      {sep()}
-      {([0, 1, 2] as Size[]).map((k) => (
-        <Swatch id={"snip-size-" + k} label={"粗细 " + SIZE_LABEL[k]} on={size() === k} onPress={() => size.set(k)}>
-          <View style={{ width: INK.widths[k]! + 2, height: INK.widths[k]! + 2, borderRadius: R.pill, backgroundColor: C.ink }} />
-        </Swatch>
-      ))}
-      {sep()}
-      <ToolButton id="snip-undo" name="undo" label="撤销 ⌘Z" tip disabled={!canUndo() && !typing()} action={undoInk} />
-      <ToolButton id="snip-redo" name="redo" label="重做 ⇧⌘Z" tip disabled={!canRedo()} action={redoInk} />
-      {sep()}
-      <ToolButton id="snip-cancel" name="close" label="放弃 · Esc" tip action={closeSnip} />
-      <ToolButton id="snip-pin" name="pin" label="钉在屏上" tip disabled={busy()} action={() => void finish("pin")} />
-      <ToolButton id="snip-saveAs" name="download" label="另存为… ⇧⌘S" tip disabled={busy()} action={() => void finish("saveAs")} />
-      <ToolButton id="snip-save" name="folderInput" label="存进当前组 ⌘S" tip disabled={busy()} action={() => void finish("save")} />
-      <ToolButton id="snip-copy" name="check" label="复制 · 回车 或 ⌘C" tip on strong disabled={busy()} action={() => void finish("copy")} />
+      {KINDS[t].length > 1 ? (
+        <>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: SP.s2, height: MENU.row }}>
+            {(KINDS[t] as readonly Kind[]).map((k) => (
+              <Option id={`snip-kind-${k}`} label={KIND[k].label} w={BUTTON} on={st().kind === k} onPress={() => setStyle(t, { kind: k })}>
+                <KindIcon t={t} kind={k} color={st().color} />
+              </Option>
+            ))}
+            {t === "shape" ? (
+              <>
+                <View style={{ flex: 1 }} />
+                <Option id="snip-fill" label={st().fill ? "实心（点了改空心）" : "空心（点了改实心）"} w={BUTTON} on={st().fill} onPress={() => setStyle(t, { fill: !st().fill })}>
+                  <Icon name="bucket" size={Z.iconSm + 2} color={st().fill ? st().color : C.sub} />
+                </Option>
+              </>
+            ) : null}
+          </View>
+          {sizeRow(t, st().kind) || colorRows(t) ? line() : null}
+        </>
+      ) : null}
+      {sizeRow(t, st().kind) ? (
+        <>
+          <Row h={SWATCH}>
+            {SIZES.map((k) => (
+              <Option id={`snip-size-${k}`} label={t === "text" ? `字号 ${INK.text[k]}` : t === "mosaic" ? `格子 ${SIZE_LABEL[k]}` : `粗细 ${SIZE_LABEL[k]}`} on={st().size === k} onPress={() => setStyle(t, { size: k })}>
+                <SizeMark t={t} k={k} />
+              </Option>
+            ))}
+          </Row>
+          {colorRows(t) ? line() : null}
+        </>
+      ) : null}
+      {colorRows(t) ? (
+        <View style={{ gap: SP.s4 }}>
+          <Row h={SWATCH}>{INK.colors.slice(0, 6).map((c, i) => swatch(c, `snip-color-${i}`, `颜色 ${i + 1}`))}</Row>
+          <Row h={SWATCH}>{INK.colors.slice(6).map((c, i) => swatch(c, `snip-color-${i + 6}`, `颜色 ${i + 7}`))}</Row>
+        </View>
+      ) : null}
+      {colorRows(t) && recent().length ? (
+        <>
+          {line()}
+          <View style={{ gap: SP.s4 }}>
+            <Text style={{ fontFamily: F.ui, fontSize: T.meta, color: C.meta, height: Z.tip / 2 }}>最近用过</Text>
+            <Row h={SWATCH}>{recent().map((c, i) => swatch(c, `snip-recent-${i}`, `最近 ${i + 1}`))}</Row>
+          </View>
+        </>
+      ) : null}
     </View>
   );
 }
 
-// 打字：落在点下处，字号与颜色跟着工具条；回车收下，点别处也收下，Esc 放弃这段字
+// 二级菜单与提示放哪：工具条在选区下方就往下浮，否则往上；下面放不下也往上。左边对齐那个工具，夹进可见区
+// 往上浮时按底边定位（bottom 为离层底的距离）：菜单里多出一行（最近用过）时往上长，不压住工具条
+type Pop = { x: number; top?: number; bottom?: number; from: 1 | -1 };
+function popAt(bar: Point, r: Rect, visible: Rect, layerH: number, anchorX: number, h: number): Pop {
+  const x = clamp(anchorX, visible.x + GAP, visible.x + visible.w - MENU_W - GAP);
+  const below = bar.y >= r.y + r.h && bar.y + BAR.h + SP.s4 + h <= visible.y + visible.h;
+  if (below) return { x, top: bar.y + BAR.h + SP.s4, from: -1 };
+  return { x, bottom: layerH - Math.max(visible.y + h, bar.y - SP.s4), from: 1 };
+}
+const TIP_W = 280;
+function BarTip(p: { bar: Point; r: Rect; visible: Rect; text: TipText }) {
+  const slot = slotOf(p.text.id);
+  const cx = p.bar.x + 1 + slot.x + slot.w / 2;
+  const below = p.bar.y >= p.r.y + p.r.h && p.bar.y + BAR.h + SP.s4 + Z.tip <= p.visible.y + p.visible.h;
+  const left = clamp(cx - TIP_W / 2, p.visible.x, p.visible.x + p.visible.w - TIP_W);
+  return (
+    <View style={{ position: "absolute", left, top: below ? p.bar.y + BAR.h + SP.s4 : p.bar.y - SP.s4 - Z.tip, width: TIP_W, alignItems: "center", pointerEvents: "none" }}>
+      <Tip id="snip-tip" label={p.text.label} keys={p.text.keys} from={below ? -1 : 1} />
+    </View>
+  );
+}
+
+// 打字：落在点下处，字号、颜色与带不带底跟着文字工具；回车收下，点别处也收下，Esc 放弃这段字
 function TextBox(p: { at: Point }) {
+  const st = () => styles().text;
+  const label = () => st().kind === "label";
   return (
     <View style={{ position: "absolute", left: p.at.x - SP.s4, top: p.at.y - SP.s4, borderWidth: 1, borderColor: C.mark, borderStyle: "dashed", padding: SP.s2 }}>
       <Input
@@ -222,7 +521,16 @@ function TextBox(p: { at: Point }) {
         placeholder="写点什么，回车收下"
         onChange={(e) => typing.set({ ...typing()!, text: e.value })}
         onSubmit={commitText}
-        style={{ minWidth: 160, fontFamily: F.ui, fontSize: INK.text[size()], fontWeight: T.semibold, color: color(), backgroundColor: C.transparent, borderWidth: 0 }}
+        style={{
+          minWidth: 160,
+          fontFamily: F.ui,
+          fontSize: INK.text[st().size],
+          fontWeight: T.semibold,
+          color: label() ? (st().color === C.inverse ? C.strong : C.inverse) : st().color,
+          backgroundColor: label() ? st().color : C.transparent,
+          borderRadius: label() ? R.xs : 0,
+          borderWidth: 0,
+        }}
       />
     </View>
   );
@@ -241,14 +549,21 @@ export function SnipLayer(p: { screen: Screen }) {
     const h = handleAt(r, q);
     if (h) return CURSOR[h];
     const inside = q.x >= r.x && q.y >= r.y && q.x < r.x + r.w && q.y < r.y + r.h;
-    return inside ? (tool() ? (tool() === "text" ? "text" : "crosshair") : "move") : shapes().length ? "default" : "crosshair";
+    return inside ? (tool() ? (tool() === "text" ? "text" : tool() === "eraser" ? "pointer" : "crosshair") : "move") : shapes().length ? "default" : "crosshair";
   };
   const hole = () => sel() ?? hoverRect();
   // 子树只在出现与消失时重建：冻结的画面换了才换图，打字时输入框不重建（不然每打一个字丢一次焦点）
   const frozen = computed(() => session()?.snap?.image ?? null);
   const typingAt = computed(() => typing()?.at ?? null);
   // 标注的摘要：无头测试读不到画布里画了什么，读这句
-  const summary = () => shapes().map((x) => x.tool + (x.text ? ":" + x.text : x.n ? ":" + x.n : "")).join(" ");
+  const summary = () => shapes().map(describeShape).join(" ");
+  // 菜单只在开、关、换工具与选区变时重建（换颜色、样式不重建，不再弹一次）；朝哪边浮按开的那一刻的高度定
+  const popMenu = (t: Tool) => {
+    const r = local(sel()!),
+      v = local(s.visible);
+    const bar = barAt(r, v);
+    return <Menu t={t} at={popAt(bar, r, v, s.frame.h, bar.x + 1 + slotOf(t).x, untracked(() => menuHeight(t)))} />;
+  };
   return (
     <View style={{ flex: 1 }}>
       {frozen() ? (
@@ -290,11 +605,30 @@ export function SnipLayer(p: { screen: Screen }) {
       {hole() ? <Chip id="snip-size" text={pixelSize()} at={chipAt(local(hole()!), local(s.visible))} /> : null}
       {typingAt() ? <TextBox at={local({ ...typingAt()!, w: 0, h: 0 })} /> : null}
       {sel() && !dragging() ? <Toolbar at={barAt(local(sel()!), local(s.visible))} /> : null}
+      {sel() && !dragging() && menu() ? popMenu(menu()!) : null}
+      {sel() && !dragging() && !menu() && tipOn() ? (
+        <BarTip bar={barAt(local(sel()!), local(s.visible))} r={local(sel()!)} visible={local(s.visible)} text={tipOn()!} />
+      ) : null}
       {sel() ? null : <Hint visible={local(s.visible)} />}
     </View>
   );
 }
 const box = (r: Rect) => ({ left: r.x, top: r.y, width: r.w, height: r.h });
+// 标注的摘要（画布的无障碍名）：样式名，实心加 +fill，文字与编号带上内容
+function describeShape(x: Shape): string {
+  switch (x.tool) {
+    case "shape":
+      return x.kind + (x.fill && x.kind !== "line" ? "+fill" : "");
+    case "arrow":
+      return x.kind === "single" ? "arrow" : "arrow-" + x.kind;
+    case "text":
+      return (x.kind === "label" ? "label:" : "text:") + x.text;
+    case "number":
+      return "number:" + badgeText(x);
+    default:
+      return x.kind;
+  }
+}
 // 尺寸签：选区左上角的上方，放不下就在里面
 const chipAt = (r: Rect, visible: Rect): Point => ({
   x: clamp(r.x, visible.x + GAP, visible.x + visible.w - 120),

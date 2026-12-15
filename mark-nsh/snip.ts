@@ -1,15 +1,17 @@
 /**
- * [INPUT]: 依赖 ink 的形状、导出（renderPng）与外框，pin 的钉图（addPin、pinPath），projects 的 saveImageItem（存进当前组），pick 的 picking / stop（截图前退出拾取），
+ * [INPUT]: 依赖 ink 的形状、样式（KINDS）、导出（renderPng）、外框与橡皮擦的命中（hitShape），pin 的钉图（addPin、pinPath），projects 的 saveImageItem（存进当前组），pick 的 picking / stop（截图前退出拾取）与 annotateShot（批注这张图），
  *           dock 的屏幕列表，geometry 的 screenAt / contains / clamp，design 的 INK，system 的 os()（指针、授权、截图目录）与 osAsync()（截屏、悬停读屏、写图、复制、另存为），
  *           ui 的 notify，NSH signal。
  * [OUTPUT]: 提供截图的状态与动作：session（这次截图：哪块屏、截下的 Snap、暂存目录）、snipping、sel（选区）、hoverRect（还没选时悬停吸附的窗口或控件）、
- *           shapes / drawing / typing（标注、正在画的一笔、正在打的字）、tool / color / size（工具、颜色、粗细）、busy（正在导出）、keyTick（要回键盘）、
- *           startSnip / closeSnip、snipHover / snipDown / snipDrag / snipUp（指针）、nudge（方向键挪选区，⇧ 十倍）、undoInk / redoInk、canUndo / canRedo、
- *           commitText、pickTool、finish（复制 / 存进当前组 / 另存为 / 钉在屏上）、snipEscape、pixelSize（选区的像素尺寸），
+ *           shapes / drawing / typing（标注、正在画的一笔、正在打的字）、tool（手里的工具或橡皮擦，Pick）、styles / DEFAULT_STYLES / styleOf / setStyle（每个工具各记各的样式、颜色、粗细与实心）、
+ *           recent（最近用过的颜色）、menu / toggleMenu（开着二级菜单的工具）、busy（正在导出）、keyTick（要回键盘）、
+ *           startSnip（pin 时为截图并钉住）/ closeSnip、snipHover / snipDown / snipDrag / snipUp（指针）、nudge（方向键挪选区，⇧ 十倍）、undoInk / redoInk、canUndo / canRedo、
+ *           commitText、pickTool、finish（复制 / 存进当前组 / 另存为 / 钉在屏上 / 批注：带画的图成为当前组里的一条区域批注，单击选的控件照原样记位置与标识，框的问选区正中，接着开输入框）、snipEscape、pixelSize（选区的像素尺寸），
  *           以及纯函数 handlesOf / handleAt / resizeBy / snapRect / clipTo（选区的把手、拖把手改大小、吸附到哪一级、夹进屏幕）。
  * [POS]: 截图（类似 PixPin）的状态机，不画界面（Snipping.tsx 画）。截下指针所在的那块屏，盖一层可选的冻结画面：
- *        悬停吸附窗口或控件，单击选它、拖动框一块；选好后可拖动、拖把手改大小、方向键微调；选中工具在选区里画（矢量，导出时才成像素）；
- *        复制（⌘C 或回车）、存进当前组（成为一条 kind image 的批注）、另存为、钉在屏上；Esc 放弃。
+ *        悬停吸附窗口或控件，单击选它、拖动框一块；选好后可拖动、拖把手改大小、方向键微调；选中工具在选区里画（矢量，导出时才成像素），
+ *        每个工具记着自己上次的样式（这次运行里一直记着）；橡皮擦点中哪一笔删哪一笔、拖过去删一串；撤销重做按整张标注记，画、擦都是一步；
+ *        复制（⌘C 或回车）、存进当前组（成为一条 kind image 的批注）、另存为、钉在屏上；截图并钉住时选好就钉。Esc 先收二级菜单，再放弃打的字，最后放弃截图。
  *        标注与选区都是全局 pt。截图前先退出拾取；截下的画面不含 Mark 自己（把手、钉住的图）。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
@@ -17,28 +19,48 @@ import { computed, signal } from "nsh";
 import { INK } from "./design";
 import { screens } from "./dock";
 import { clamp, contains, screenAt, type Screen } from "./geometry";
-import { renderPng, shapeBox, type Shape, type Size, type Tool } from "./ink";
+import { hitShape, KINDS, renderPng, shapeBox, type Shape, type Style, type Tool } from "./ink";
 import type { Point, Rect, Snap, Target } from "./os";
-import { picking, stop } from "./pick";
+import { annotateShot, picking, stop } from "./pick";
 import { addPin, pinPath } from "./pin";
 import { saveImageItem } from "./projects";
 import { os, osAsync } from "./system";
 import { notify } from "./ui";
 
-export type Session = { screen: Screen; snap: Snap | null; dir: string };
+// pin：截图并钉住，选好一块就直接钉在屏上，不出工具条
+export type Session = { screen: Screen; snap: Snap | null; dir: string; pin?: boolean };
 export const session = signal<Session | null>(null);
 export const snipping = () => !!session();
 export const sel = signal<Rect | null>(null);
 export const hoverRect = signal<Rect | null>(null);
+// 悬停吸附到的那块是谁（读屏的结果）；单击选它时记下，批注时位置与标识照它写
+let hoverTarget: Target | null = null;
+let chosen: { rect: Rect; target: Target } | null = null;
 export const shapes = signal<Shape[]>([]);
-const undone = signal<Shape[]>([]);
-export const canUndo = () => shapes().length > 0;
-export const canRedo = () => undone().length > 0;
+// 撤销与重做按「整张标注」记：画一笔、擦一笔都是一步
+const past = signal<Shape[][]>([]);
+const future = signal<Shape[][]>([]);
+export const canUndo = () => past().length > 0;
+export const canRedo = () => future().length > 0;
 export const drawing = signal<Shape | null>(null);
 export const typing = signal<{ at: Point; text: string } | null>(null);
-export const tool = signal<Tool | null>(null);
-export const color = signal<string>(INK.colors[0]!);
-export const size = signal<Size>(1);
+// 手里拿的：六个画画的工具之一，或橡皮擦（点中哪一笔删哪一笔）
+export type Pick = Tool | "eraser";
+export const tool = signal<Pick | null>(null);
+// 每个工具记着自己上次的样式、颜色与粗细（这次运行里一直记着，下次截图接着用）
+export const DEFAULT_STYLES: Record<Tool, Style> = {
+  shape: { kind: "rect", color: INK.colors[0]!, size: 1, fill: false },
+  arrow: { kind: "single", color: INK.colors[0]!, size: 1, fill: false },
+  pen: { kind: "pen", color: INK.colors[0]!, size: 1, fill: false },
+  text: { kind: "plain", color: INK.colors[0]!, size: 1, fill: false },
+  number: { kind: "solid", color: INK.colors[0]!, size: 1, fill: false },
+  mosaic: { kind: "mosaic", color: INK.colors[0]!, size: 1, fill: false },
+};
+export const styles = signal<Record<Tool, Style>>(DEFAULT_STYLES);
+// 最近用过的颜色（新的在前），所有工具共用
+export const recent = signal<string[]>([]);
+// 开着二级菜单的工具；Esc 先关它
+export const menu = signal<Tool | null>(null);
 export const busy = signal(false);
 export const dragging = signal(false);
 // 另存为窗口关了（取消）：截图层要回键盘
@@ -102,15 +124,19 @@ function reset() {
   sel.set(null);
   hoverRect.set(null);
   shapes.set([]);
-  undone.set([]);
+  past.set([]);
+  future.set([]);
   drawing.set(null);
   typing.set(null);
   tool.set(null);
+  menu.set(null);
   busy.set(false);
   dragging.set(false);
   drag = null;
+  hoverTarget = null;
+  chosen = null;
 }
-export async function startSnip() {
+export async function startSnip(options: { pin?: boolean } = {}) {
   if (session()) return;
   if (picking()) stop();
   if (!os().permissions().screen) {
@@ -127,12 +153,14 @@ export async function startSnip() {
   const at = os().pointer();
   const screen = screenAt(screens(), at);
   reset();
-  const mine: Session = { screen, snap: null, dir };
+  const mine: Session = { screen, snap: null, dir, pin: !!options.pin };
   session.set(mine);
   snipHover(at);
   try {
     const snap = await osAsync().snapScreen(at, dir);
-    if (session() === mine) session.set({ ...mine, snap });
+    if (session() !== mine) return;
+    session.set({ ...mine, snap });
+    if (mine.pin && sel() && !drag) void finish("pin");
   } catch (e) {
     if (session() !== mine) return;
     closeSnip();
@@ -163,7 +191,10 @@ async function ask() {
     const t = await osAsync()
       .hitTest(p)
       .catch(() => null);
-    if (session() === s && !sel() && !drag) hoverRect.set(t ? snapRect(t, s.screen.frame) : s.screen.frame);
+    if (session() === s && !sel() && !drag) {
+      hoverRect.set(t ? snapRect(t, s.screen.frame) : s.screen.frame);
+      hoverTarget = t;
+    }
   }
   asking = false;
 }
@@ -173,19 +204,36 @@ type Drag =
   | { kind: "new"; from: Point }
   | { kind: "move"; from: Point; orig: Rect }
   | { kind: "resize"; handle: Handle; from: Point; orig: Rect }
-  | { kind: "draw"; from: Point };
+  | { kind: "draw"; from: Point }
+  | { kind: "erase"; from: Point; before: Shape[] };
 let drag: Drag | null = null;
 let moved = false;
 
-function push(s: Shape) {
-  shapes.set([...shapes(), s]);
-  undone.set([]);
+// 改标注都经这里：先把改前的整张记进撤销
+function change(next: Shape[], before = shapes()) {
+  past.set([...past(), before]);
+  future.set([]);
+  shapes.set(next);
+}
+const push = (s: Shape) => change([...shapes(), s]);
+// 编号接着同一类往下数（数字与字母各数各的）；擦掉中间的不回填
+function nextNumber(letter: boolean) {
+  const same = shapes().filter((s) => s.tool === "number" && (s.kind === "letter") === letter);
+  return Math.max(0, ...same.map((s) => s.n ?? 0)) + 1;
+}
+// 擦掉 p 下面最上面的那一笔
+function eraseAt(p: Point): boolean {
+  const i = hitShape(shapes(), p);
+  if (i < 0) return false;
+  shapes.set(shapes().filter((_, k) => k !== i));
+  return true;
 }
 const frame = () => session()!.screen.frame;
 const inScreen = (p: Point): Point => ({ x: clamp(p.x, frame().x, frame().x + frame().w), y: clamp(p.y, frame().y, frame().y + frame().h) });
 
 export function snipDown(p: Point) {
   if (!session() || busy()) return;
+  menu.set(null); // 点到画面上：二级菜单收起，这一下照常画
   if (typing()) return commitText(); // 点别处：先收下打的字
   moved = false;
   const r = sel();
@@ -193,11 +241,18 @@ export function snipDown(p: Point) {
   const h = handleAt(r, p);
   if (h) return void (drag = { kind: "resize", handle: h, from: p, orig: r });
   const t = tool();
-  if (t && contains(r, p)) {
+  if (t === "eraser" && contains(r, p)) {
+    const before = shapes();
+    drag = { kind: "erase", from: p, before };
+    eraseAt(p);
+    return;
+  }
+  if (t && t !== "eraser" && contains(r, p)) {
+    const st = styles()[t];
     if (t === "text") return typing.set({ at: p, text: "" });
-    if (t === "number") return push({ tool: t, color: color(), size: size(), points: [p], n: shapes().filter((s) => s.tool === "number").length + 1 });
+    if (t === "number") return push({ ...st, tool: t, points: [p], n: nextNumber(st.kind === "letter") });
     drag = { kind: "draw", from: p };
-    drawing.set({ tool: t, color: color(), size: size(), points: [p] });
+    drawing.set({ ...st, tool: t, points: [p] });
     return;
   }
   if (contains(r, p)) return void (drag = { kind: "move", from: p, orig: r });
@@ -225,11 +280,14 @@ export function snipDrag(p: Point) {
     case "resize":
       sel.set(clipTo(resizeBy(d.orig, d.handle, p.x - d.from.x, p.y - d.from.y), f) ?? d.orig);
       break;
+    case "erase":
+      eraseAt(p);
+      break;
     case "draw": {
       const now = drawing();
       if (!now) break;
       const q = inScreen(p);
-      if (now.tool === "pen" || now.tool === "marker") {
+      if (now.tool === "pen") {
         const last = now.points[now.points.length - 1]!;
         if (Math.hypot(q.x - last.x, q.y - last.y) >= 1.5) drawing.set({ ...now, points: [...now.points, q] });
       } else drawing.set({ ...now, points: [now.points[0]!, q] });
@@ -244,10 +302,16 @@ export function snipUp(p: Point) {
   if (!d || !session()) return;
   if (d.kind === "new") {
     // 单击：选悬停吸附到的那块（还没读到就是整块屏）；框得太小当没框
+    chosen = !moved && hoverRect() && hoverTarget ? { rect: hoverRect()!, target: hoverTarget } : null;
     if (!moved) sel.set(hoverRect() ?? frame());
     else if (sel() && (sel()!.w < CLICK || sel()!.h < CLICK)) sel.set(null);
     hoverRect.set(null);
     if (!sel()) snipHover(p);
+    else if (session()!.pin && session()!.snap) void finish("pin");
+    return;
+  }
+  if (d.kind === "erase") {
+    if (shapes() !== d.before) change(shapes(), d.before);
     return;
   }
   if (d.kind === "draw") {
@@ -255,7 +319,7 @@ export function snipUp(p: Point) {
     drawing.set(null);
     if (!s) return;
     const b = shapeBox(s);
-    const line = s.tool === "pen" || s.tool === "marker" || s.tool === "arrow";
+    const line = s.tool === "pen" || s.tool === "arrow" || s.kind === "line";
     if (moved && (line ? Math.hypot(b.w, b.h) >= 3 : b.w >= 3 && b.h >= 3)) push(s);
   }
 }
@@ -268,40 +332,68 @@ export function nudge(dx: number, dy: number) {
 }
 
 // ---- 标注 ----
-export function pickTool(t: Tool) {
+// 点工具：拿起它，再点一次放下；橡皮擦也是
+export function pickTool(t: Pick) {
   commitText();
+  menu.set(null);
   tool.set(tool() === t ? null : t);
 }
+// 点工具旁的 ⌄：拿起这个工具并开它的二级菜单，再点一次收起
+export function toggleMenu(t: Tool) {
+  commitText();
+  tool.set(t);
+  menu.set(menu() === t ? null : t);
+}
+// 改一个工具的样式；换了颜色记进最近用过
+export function setStyle(t: Tool, patch: Partial<Style>) {
+  if (patch.kind && !(KINDS[t] as readonly string[]).includes(patch.kind)) return;
+  styles.set({ ...styles(), [t]: { ...styles()[t], ...patch } });
+  if (patch.color) recent.set([patch.color, ...recent().filter((c) => c !== patch.color)].slice(0, INK.recent));
+}
+// 当前工具的样式（文字输入框跟着它）
+export const styleOf = (t: Tool) => styles()[t];
 export function commitText() {
   const t = typing();
   if (!t) return;
   typing.set(null);
-  if (t.text.trim()) push({ tool: "text", color: color(), size: size(), points: [t.at], text: t.text });
+  if (t.text.trim()) push({ ...styles().text, tool: "text", points: [t.at], text: t.text });
 }
 export function undoInk() {
   if (typing()) return typing.set(null);
-  const all = shapes();
-  if (!all.length) return;
-  shapes.set(all.slice(0, -1));
-  undone.set([...undone(), all[all.length - 1]!]);
+  const back = past();
+  if (!back.length) return;
+  future.set([...future(), shapes()]);
+  shapes.set(back[back.length - 1]!);
+  past.set(back.slice(0, -1));
 }
 export function redoInk() {
-  const back = undone();
-  if (!back.length) return;
-  shapes.set([...shapes(), back[back.length - 1]!]);
-  undone.set(back.slice(0, -1));
+  const ahead = future();
+  if (!ahead.length) return;
+  past.set([...past(), shapes()]);
+  shapes.set(ahead[ahead.length - 1]!);
+  future.set(ahead.slice(0, -1));
 }
 
-// Esc：先放弃正在打的字，再放弃这次截图
+// Esc：先收起二级菜单，再放弃正在打的字，最后放弃这次截图
 export function snipEscape(): boolean {
   if (!session()) return false;
-  if (typing()) typing.set(null);
+  if (menu()) menu.set(null);
+  else if (typing()) typing.set(null);
   else closeSnip();
   return true;
 }
 
 // ---- 收尾：画成原分辨率的 PNG，复制、存进当前组、另存为或钉在屏上 ----
-export type Finish = "copy" | "save" | "saveAs" | "pin";
+// mark：批注这张图，成为当前组里的一条区域批注，接着开输入框
+export type Finish = "copy" | "save" | "saveAs" | "pin" | "mark";
+const same = (a: Rect, b: Rect) => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+// 这块是谁：单击选的窗口或控件照原样；框的、挪过的问选区正中
+async function targetOf(r: Rect): Promise<Target | null> {
+  if (chosen && same(chosen.rect, r)) return chosen.target;
+  return osAsync()
+    .hitTest({ x: r.x + r.w / 2, y: r.y + r.h / 2 })
+    .catch(() => null);
+}
 const stamp = () => {
   const d = new Date();
   const two = (n: number) => String(n).padStart(2, "0");
@@ -316,6 +408,16 @@ export async function finish(kind: Finish) {
   busy.set(true);
   try {
     const bytes = await renderPng(s.snap, r, shapes());
+    if (kind === "mark") {
+      const target = await targetOf(r);
+      const picture = await osAsync().writePng(bytes, s.snap.image.replace(/\.png$/, "-mark.png"));
+      closeSnip();
+      if (!target) {
+        const made = await saveImageItem(bytes);
+        return void (made && notify(`读不到这块的位置，存成了「${made.project.name}」第 ${made.item.n} 条图片`));
+      }
+      return annotateShot({ kind: "area", rect: r, area: r, target, png: bytes, picture: picture.path });
+    }
     if (kind === "saveAs") {
       const path = await osAsync().saveAs(`截图 ${stamp()}.png`);
       if (!path) return void keyTick.set(keyTick() + 1); // 取消：回到截图接着改

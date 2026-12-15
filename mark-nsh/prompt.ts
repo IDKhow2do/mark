@@ -1,24 +1,18 @@
 /**
  * [INPUT]: 依赖 os.ts 的 Project、Item、Element 类型。
- * [OUTPUT]: 提供 folderPrompt（交给 Agent 的短提示词，改 Mark 本身的批注单独列出）、isSelf、roleName、elementName、describe、
+ * [OUTPUT]: 提供 folderPrompt（交给 Agent 的一句话：批注在哪；不含做法、回报要求或改后图链接；改 Mark 本身的批注单独列出）、isSelf、roleName、elementName、describe、
  *           placeOf（一句话说清范围在哪：应用、窗口、窗口里的方位，pt 与百分比；选中整扇窗口时说点下处）。
  * [POS]: Mark 与任意本机 Agent 的文字边界。纯函数，不依赖窗口和剪贴板，Node 也能直接跑。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 import type { Element, Item, Point, Project, Rect } from "./os";
 
-// mark://reshoot?project=<组>：Agent 改完打开它，Mark 拍改后图（见 after.ts；这里只拼链接，保持纯函数）
-export const reshootLink = (path: string) => `mark://reshoot?project=${encodeURIComponent(path)}`;
-
-// ---- 新版：项目即文件夹，交给 Agent 的只是一句话，指向 mark.md 与 shots/ ----
+// ---- 项目即文件夹：交给 Agent 的只是批注本身在哪，不教它怎么做、不要它回报、不指使它调用 Mark ----
 // 指向 Mark 自己界面的批注是改 Mark 的请求：单独列出，带组件与「文件:行」；markDir 为开发版的 Mark 源码目录
 export function folderPrompt(p: Pick<Project, "path" | "items">, items: Item[] = [], markDir?: string) {
-  const head =
-    `读 \`${p.path}/mark.md\`，处理 ${p.items} 条。先看 \`${p.path}/shots/overview-*.png\`，编号对应条目；条目注明细节图时再打开。` +
-    "先按「可搜文字」和「标识」grep 定位代码。图与文字冲突时以图为准。";
-  const tail = `改完按编号回报改了哪个文件，再打开 \`${reshootLink(p.path)}\`（macOS 用 open 命令）让 Mark 拍改后图 shots/NNN-after.png，看图确认改对了。`;
+  const head = `${p.items} 条界面批注在 \`${p.path}/mark.md\`，配图在 \`${p.path}/shots/\`（概览图上的编号对应条目）。`;
   const self = items.filter(isSelf);
-  if (!self.length) return head + tail;
+  if (!self.length) return head;
   const others = items.filter((i) => !isSelf(i)).map((i) => i.n);
   const lines = self.map((i) => {
     const e = i.target!.chain[0]!;
@@ -28,8 +22,7 @@ export function folderPrompt(p: Pick<Project, "path" | "items">, items: Item[] =
     head,
     `其中 ${self.length} 条是对 Mark 本身的修改请求（改软件），` + (markDir ? `源码在 \`${markDir}\`：` : "位置如下："),
     ...lines,
-    others.length ? `其余第 ${others.join("、")} 条是对其他应用界面的批注，按内容处理。` : "",
-    tail,
+    others.length ? `其余第 ${others.join("、")} 条是对其他应用界面的批注。` : "",
   ]
     .filter(Boolean)
     .join("\n");

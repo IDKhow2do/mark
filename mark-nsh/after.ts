@@ -2,9 +2,9 @@
  * [INPUT]: 依赖 system 的 os（项目与条目）/ osAsync（reshoot），overview 的 marksOf，geometry 的 bound，
  *           projects 的 amend 与 pad，ui 的提示与打开面板。
  * [OUTPUT]: 提供 beforeOf（一条的改前图与它覆盖的范围）、reshootProject（给一个组的每条拍改后图）、
- *           projectOfLink（认 mark://reshoot?project=<路径>；拼在 prompt 的 reshootLink）、openLink（系统交来的链接：认得就拍）、
+ *           projectOfLink（认 mark://reshoot?project=<路径>）、openLink（系统交来的链接：认得就拍）、
  *           reshootAndShow（拍完提示一句并打开这个组的面板，面板上的按钮也走它）。
- * [POS]: 改完之后的对照。Agent 改完打开 mark://reshoot 链接（或用户在面板上点「拍改后图」），Mark 按应用包名与窗口标题
+ * [POS]: 改完之后的对照。用户在面板上点「拍改后图」（或打开 mark://reshoot 链接），Mark 按应用包名与窗口标题
  *        找回每条标注时的那扇窗口，单独截下与改前图同一块，写成 shots/NNN-after.png 记进这条，面板里改前改后并排。
  *        找不回窗口的那条写明原因，其余照拍。链接谁都能造：只认根目录下已有的组，不认任意路径。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -64,7 +64,7 @@ export async function reshootProject(path: string): Promise<{ shot: number; miss
   return { shot, missing };
 }
 
-// ---- 链接：mark://reshoot?project=<组的路径>（拼链接在 prompt.ts 的 reshootLink，提示词里要用） ----
+// ---- 链接：mark://reshoot?project=<组的路径>（提示词里不带它，交出去的只有批注） ----
 // 认链接：只认 mark://reshoot，且 project 必须是根目录下已有的一个组（链接谁都能造，不拿它当任意路径用）
 export function projectOfLink(url: string): string | null {
   let link: URL;

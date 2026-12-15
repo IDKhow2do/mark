@@ -3,6 +3,7 @@
  *           Storage "mark.settings" 预置设置、"mock.login" 开机启动的现状）。
  * [OUTPUT]: 验证设置窗口：⌘, 打开（面板底部与审阅下拉的齿轮也能开），五节都在；存储位置走换批注文件夹的同一套流程；
  *           开始标注的快捷键可录：冲突的写原因、Esc 取消、恢复默认；设置跨启动保留，把手提示跟着换；按住说话 ⌃ / fn 二选一并持久；
+ *           快捷键分四组、未设置的写「未设置」；存下的新全局键按了就做（新建组）、把手提示写它、清除后不再响应；截图里的工具键改了以后截图里生效、工具条提示跟着换、撞固定键写原因；
  *           缺的授权有「去开启」并打开对应的系统设置；开机启动开关与改不了时的原因；听写语言；关于里的版本与源码链接。
  * [POS]: 设置的端到端回归。规则的单测在 prefs.test.ts；系统级快捷键真的换没换、开机启动真的写没写进系统，要在装好的 Mark 上看。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -87,7 +88,7 @@ test("设置跨启动保留：把手提示跟着换，恢复默认后回到 ⌥�
   expect(app.accessibility("talkKey-fn")?.checked).toBe("true");
   expect(app.accessibility("lang-en-US")?.checked).toBe("true");
   await app.press("reset-start");
-  await app.waitUntil(() => saved(app).start === "mod+alt+m");
+  await app.waitUntil(() => saved(app).keys?.start === "mod+alt+m");
   expect(app.texts()).toContain("⌥⌘M");
   expect(app.shows("reset-start")).toBe(false);
   await tipOf(app);
@@ -143,4 +144,93 @@ test("存储位置：更改…走同一套换批注文件夹的流程，问搬�
   expect(app.shows("rootAsk")).toBe(false);
   await app.press("settings-reveal");
   expect(ops(app, "reveal")).toEqual(["/Users/mark/别处"]);
+});
+
+test("快捷键分组：标注、截图、交出与项目三组全局的，截图里一组；未设置的写「未设置」", async () => {
+  const app = await settings();
+  for (const id of ["settings-keys-mark", "settings-keys-shot", "settings-keys-project", "settings-keys-snip"]) expect(app.shows(id)).toBe(true);
+  expect(app.accessibility("key-textMark")?.value).toBe("⌥⇧⌘M");
+  expect(app.accessibility("key-shotPin")?.value).toBe("⌥⇧⌘A");
+  for (const name of ["pinClip", "handOff", "newGroup", "library"]) {
+    expect(app.accessibility("key-" + name)?.value).toBe("未设置");
+    expect(app.shows("clear-" + name)).toBe(false);
+  }
+  expect(app.accessibility("key-shape")?.value).toBe("R");
+  expect(app.accessibility("key-eraser")?.value).toBe("E");
+});
+
+// 无头里没绑的键到不了录制框（只有 Mark 绑着的键会交给录制），录成新键的规则在 prefs.test.ts；这里预置存下的设置
+test("全局键：撞了别的写原因；存下的新键按了就做（新建组），把手提示写着它；清除后不再响应；恢复默认", async () => {
+  const app = await settings({ "mark.settings": JSON.stringify({ keys: { newGroup: "alt+mod+g", start: "alt+mod+j" } }) });
+  expect(app.accessibility("key-newGroup")?.value).toBe("⌥⌘G");
+  expect(app.shows("reset-newGroup")).toBe(true); // 默认是未设置，设了就能恢复
+  // 录新建组时按了截图的键：写原因接着录
+  await app.press("key-newGroup");
+  await app.waitFor("text:按下新的组合键…");
+  await app.keyboard.press("mod+alt+a");
+  await app.waitFor("key-newGroup-error");
+  expect(app.texts()).toContain("⌥⌘A 已是 Mark 的「截图」");
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.texts().includes("按下新的组合键…"));
+  const made = ops(app, "createProject").length;
+  await app.keyboard.press("mod+alt+g");
+  await app.waitUntil(() => ops(app, "createProject").length === made + 1);
+  // 把手上新建组的提示写着它
+  await app.hover("handle");
+  await app.hover("newGroup");
+  await app.wait(TIP * 1.5);
+  await app.waitFor("tip");
+  expect(app.texts()).toContain("⌥⌘G");
+  // 清除：回到未设置，按了也不新建
+  await app.press("clear-newGroup");
+  await app.waitUntil(() => saved(app).keys?.newGroup === "");
+  expect(app.accessibility("key-newGroup")?.value).toBe("未设置");
+  await app.wait(300);
+  await app.keyboard.press("mod+alt+g");
+  await app.wait(300);
+  expect(ops(app, "createProject").length).toBe(made + 1);
+  // 恢复默认
+  await app.press("reset-start");
+  await app.waitUntil(() => saved(app).keys?.start === "mod+alt+m");
+  expect(app.accessibility("key-start")?.value).toBe("⌥⌘M");
+});
+
+test("截图里的工具键：撞了别的工具写原因；改成 X 以后截图里按 X 拿形状，R 不再管用，工具条提示写 X", async () => {
+  const app = await settings({ "mark.settings": JSON.stringify({ keys: { shape: "x" } }) });
+  expect(app.accessibility("key-shape")?.value).toBe("X");
+  await app.keyboard.press("mod+alt+a");
+  await app.waitFor("snip-surface");
+  await app.touch([
+    {
+      id: 1,
+      actions: [
+        { type: "down", target: "snip-surface", position: { x: 200, y: 200 } },
+        { type: "move", position: { x: 400, y: 300 } },
+        { type: "move", position: { x: 600, y: 400 } },
+        { type: "up" },
+      ],
+    },
+  ]);
+  await app.waitFor("snip-bar");
+  await app.keyboard.press("x");
+  expect(app.shows("snip-shape-dot")).toBe(true);
+  await app.keyboard.press("x");
+  expect(app.shows("snip-shape-dot")).toBe(false);
+  await app.keyboard.press("r");
+  expect(app.shows("snip-shape-dot")).toBe(false);
+  // 别的工具键照旧：A 拿箭头
+  await app.keyboard.press("a");
+  expect(app.shows("snip-arrow-dot")).toBe(true);
+  await app.hover("snip-shape");
+  await app.wait(TIP * 1.5);
+  await app.waitFor("snip-tip");
+  expect(app.texts()).toContain("X");
+  // 截图里录工具键：按了别的工具的键写原因
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("snip-surface"));
+  await app.press("key-pen");
+  await app.waitFor("text:按下新的组合键…");
+  await app.keyboard.press("mod+z");
+  await app.waitFor("key-pen-error");
+  expect(app.texts()).toContain("⌘Z 截图里已是「撤销」");
 });

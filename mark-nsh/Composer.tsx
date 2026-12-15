@@ -1,14 +1,15 @@
 /**
  * [INPUT]: 依赖 pick 的草稿、批注文字、空回车的提醒 nudge 与确认动作，geometry 的 anchorNear，prompt 的 describe，
- *           design 的纸面与图标，self 的部件登记，talk 的按住说话状态，attach 的图片指代与原子编辑，Attachments 的缩略图，NSH View / Text / signal 与 nsh/base 的 Input。
+ *           design 的纸面与图标，self 的部件登记，talk 的按住说话状态，attach 的图片指代与原子编辑，Attachments 的缩略图，NSH Image / View / Text / signal 与 nsh/base 的 Input。
  * [OUTPUT]: 提供 Composer：贴着框出现的输入框，COMPOSER 尺寸常量，composerSize（随行数长高后的尺寸）。
  * [POS]: Stage 里的就地输入。位置只由框决定：框下边外侧，放不下去上边外侧，都放不下（几乎整屏）进框里右下角；
  *        始终留在本屏可见区内。回车记下，⇧回车换行，最多长到 8 行，再多就在框里滚动。
  *        粘贴图片：这条立刻记下，光标处插入「[图片 #k]」（删到它整块删掉），输入框下方一排缩略图（悬停出 ×，点开看大图），框跟着长高。
+ *        从截图来的一条（截图里点「批注」）：下方是截下的图（带画的标注），不出「读文字」；不写字回车也记下（记作「见图」）。
  *        按住说话时标题行换成「正在听… 松开 ⌃ 结束」与波形，听到的字直接进输入框；没听成时那一行写原因。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
-import { signal, Text, View, type InputRef } from "nsh";
+import { Image, signal, Text, View, type InputRef } from "nsh";
 import { Input } from "nsh/base";
 import { imageNo, keepAtomic, tokenOf } from "./attach";
 import { Attachments, hasUndo } from "./Attachments";
@@ -25,7 +26,8 @@ const GLYPH: Record<Draft["kind"], Glyph> = { element: "element", area: "area", 
 // 输入框里文字的高度（随打字变化），换一条草稿时回到一行
 const textHeight = signal<number>(COMPOSER.line);
 // 粘贴过图（或刚去掉一张、还能撤销）时，输入框下方多一排缩略图
-const showsImages = (d: Draft) => !!d.images?.length || (!!d.saved && hasUndo(d.saved.path, d.saved.n));
+// 从截图来的一条：截下的图（带画的标注）也在这一排
+const showsImages = (d: Draft) => !!d.picture || !!d.images?.length || (!!d.saved && hasUndo(d.saved.path, d.saved.n));
 const extra = (d: Draft) => (d.kind === "text" ? COMPOSER.quote : 0) + (showsImages(d) ? Z.thumb + SP.s8 : 0);
 const inputHeight = (h: number) => Math.min(Math.max(h, COMPOSER.line), COMPOSER.line * COMPOSER.lines) + 10;
 // 现在的尺寸与最高时的高度（按最高时选放在框的哪一边，长高时不换边）
@@ -66,7 +68,7 @@ export function Composer(p: { screen: Screen }) {
         <Text testID="target" style={{ fontFamily: F.ui, fontSize: T.caption, color: C.sub, numberOfLines: 1, flex: 1 }}>
           {d().kind === "text" ? "文字" : describe(d())}
         </Text>
-        {d().kind === "area" && !d().saved ? (
+        {d().kind === "area" && !d().saved && !d().picture ? (
           <View testID="readText" onPress={readArea} tooltip="其实是要框文字" style={{ cursor: "pointer" }}>
             <Text style={{ fontFamily: F.ui, fontSize: T.caption, color: C.mark }}>读文字</Text>
           </View>
@@ -149,7 +151,15 @@ export function Composer(p: { screen: Screen }) {
           <Icon name="check" size={15} color={C.inverse} />
         </View>
       </View>
-      {d().saved && showsImages(d()) ? (
+      {d().picture ? (
+        <Image
+          testID="composer-picture"
+          accessibilityLabel="截下的图"
+          src={"file://" + d().picture}
+          style={{ width: Z.thumb * 1.6, height: Z.thumb, borderRadius: R.xs, borderWidth: 1, borderColor: C.line, objectFit: "contain", backgroundColor: C.raised }}
+        />
+      ) : null}
+      {d().saved && showsImages(d()) && !d().picture ? (
         <Attachments
           path={d().saved!.path}
           n={d().saved!.n}

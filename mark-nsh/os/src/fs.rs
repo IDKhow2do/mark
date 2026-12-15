@@ -620,7 +620,7 @@ pub fn render_markdown(name: &str, items: &[Item], broken: &[String], source: Op
     let _ = writeln!(md, "# {name}\n");
     let _ = writeln!(md, "Mark 批注，共 {} 条。编号与 items/NNN.json 一致，删掉的编号不再使用。", items.len());
     let _ = writeln!(md, "先看概览图：同一扇窗口的几条画在一张上，朱红框旁的编号就是条目编号（3a、3b 是第 3 条合成的几个元素，箭头是「挪到这里」）；条目注明细节图时再打开。");
-    let _ = writeln!(md, "定位代码先按「可搜文字」和「标识」grep。图与文字冲突时以图为准。图片路径相对本文件。");
+    let _ = writeln!(md, "图片路径相对本文件。");
     let mut apps: Vec<String> = Vec::new();
     for app in items.iter().filter_map(|i| i.target.as_ref()?.app.as_ref()) {
         let s = match &app.bundle {
@@ -1248,8 +1248,7 @@ mod tests {
             "- 应用：Safari（com.apple.Safari）\n",
             "- 概览 1：![概览 1](<shots/overview-1.png>) Safari「Apple」，第 1、2 条",
             "先看概览图",
-            "按「可搜文字」和「标识」grep",
-            "图与文字冲突时以图为准",
+            "图片路径相对本文件。",
             "## 1 · 元素 · Safari",
             "> 按钮文案改成「立即购买」\n> 颜色用品牌红\n\n- 可搜文字：Buy ``` now 字",
             "- 标识：AXButton「购买」 #buy DOM#buy-now .btn.primary\n- 位置：Safari 的「Apple」窗口左上部",
