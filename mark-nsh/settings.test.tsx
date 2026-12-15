@@ -40,7 +40,8 @@ test("⌘, 打开设置：五节都在，存储位置、快捷键、权限、通
   expect(app.texts()).toContain("~/Mark");
   expect(app.texts()).toContain("⌥⌘M");
   for (const kind of ["accessibility", "screen", "microphone", "speech"]) expect(app.shows(`permit-${kind}-on`)).toBe(true);
-  expect(app.texts()).toContain("0.4.0（6） · 开发版");
+  // 版本号跟着 nsh.json 走：只看格式，不写死（改版本号不该让测试红）
+  expect(app.texts().some((t) => /^\d+\.\d+\.\d+（\d+） · 开发版$/.test(t))).toBe(true);
   // 再按一次不开第二扇
   await app.keyboard.press("mod+,");
   expect(app.count("settings-page")).toBe(1);
