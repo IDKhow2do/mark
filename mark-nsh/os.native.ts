@@ -41,4 +41,9 @@ export const osAsync: MarkOSAsync = {
   stopListening: () => typed.stopListeningAsync(),
   reshoot: (spec) => typed.reshootAsync(spec),
   chooseFolder: (start) => typed.chooseFolderAsync(start),
+  updateSigner: (appId) => typed.updateSignerAsync(appId),
+  snapScreen: (at, dir) => typed.snapScreenAsync(at, dir),
+  writePng: (bytes, dest) => typed.writePngAsync(bytes, dest),
+  copyPng: (path) => typed.copyPngAsync(path),
+  saveAs: (name) => typed.saveAsAsync(name),
 };

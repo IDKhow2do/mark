@@ -1,8 +1,8 @@
 /**
  * [INPUT]: 依赖 os.ts 的 MarkOS 与各数据类型，NSH Storage（只写操作记录，供测试核对）。
  * [OUTPUT]: 提供 createMockOS、MockOS、MockOptions、demoScreen：内存里的假屏幕（一个嵌套的示例窗口、
- *           菜单栏和角落的通知按钮）、假项目文件夹、假剪贴板图片与假的冻结截图暂存。写批注、截图、冻结与切图、粘贴、打开文件夹、
- *           拿键盘、开始与停止听写、拍改后图、换根目录、搬组与选文件夹记入 Storage "mock.journal"。换根目录后只列新根目录下的组；选文件夹给 nextFolder 设好的路径，
+ *           菜单栏和角落的通知按钮）、假项目文件夹、假剪贴板图片与假的冻结截图暂存。写批注、截图、冻结与切图、粘贴、删图（deleteShot，还有批注引用时报错）、打开文件夹、
+ *           拿键盘、开始与停止听写、拍改后图、换根目录、搬组、选文件夹、更新前核对签名（恒为同一个签名）、截图的取屏（主屏，不写文件）、写图、复制与另存为（nextSave 设好「用户」选的路径）记入 Storage "mock.journal"。换根目录后只列新根目录下的组；选文件夹给 nextFolder 设好的路径，
  *           iCloud 云盘（与 MockOptions.syncedDocuments 时的桌面、文稿）下的路径算云盘。拍改后图时示例窗口在就拍到，MockOptions.windowGone 时找不回。按住说话的键由测试按下（pressPushKey，可指明按的是 ⌃ 还是 fn，只有界面问的正是那个键才算按着），授权可只给几项（其余算开着），听到的话由 MockOptions.speech 给。
  * [POS]: MarkOS 的测试与预览替身。界面开发、nsh test 和截图都跑在它上面；真实实现在 os/ crate。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -26,6 +26,13 @@ export type MockOptions = {
   windowGone?: boolean; // 拍改后图时示例窗口已经关了（找不回）
   syncedDocuments?: boolean; // 开着 iCloud「桌面与文稿」同步：~/Documents、~/Desktop 下算云盘
 };
+// 截图的暂存目录（替身不写文件，只记路径）
+export const MOCK_SNIP = "/tmp/mark-mock/snip";
+// 读 PNG 头里的宽高（替身里写图的只有截图导出的替身，给的是带头的几个字节）
+function pngSize(b: Uint8Array): { w: number; h: number } {
+  const at = (i: number) => ((b[i]! << 24) | (b[i + 1]! << 16) | (b[i + 2]! << 8) | b[i + 3]!) >>> 0;
+  return b.length >= 24 ? { w: at(16), h: at(20) } : { w: 0, h: 0 };
+}
 export type MockOS = MarkOS &
   Later & {
     screen: Rect;
@@ -34,6 +41,7 @@ export type MockOS = MarkOS &
     pressPushKey(key: PushKey, which?: TalkKey): void;
     listening(): boolean;
     nextFolder(path: string | null): void; // 下一次选文件夹时「用户」选的（null 为取消）
+    nextSave(path: string | null): void; // 下一次另存为时「用户」选的（null 为取消）
   };
 
 const box = (x: number, y: number, w: number, h: number): Rect => ({ x, y, w, h });
@@ -132,6 +140,8 @@ export function createMockOS(options: MockOptions = {}): MockOS {
   let root = options.legacyRoot ? LEGACY : "/Users/mark/Mark";
   let chosen = false; // 用户选过根目录：启动时的搬家不再动它
   let picked: string | null = null;
+  let saveTo: string | null = null;
+  let snaps = 0;
   let tick = Date.parse("2026-12-14T09:00:00Z");
   const now = () => new Date((tick += 60_000)).toISOString();
   type Folder = { name: string; items: Item[]; next: number; updatedAt: string };
@@ -242,6 +252,31 @@ export function createMockOS(options: MockOptions = {}): MockOS {
       return null;
     },
     nextFolder: (path) => (picked = path),
+    nextSave: (path) => (saveTo = path),
+    snipDir: () => MOCK_SNIP,
+    // 截图：截下主屏（替身只有一块屏），图不写文件
+    snapScreen(at, dir) {
+      snaps += 1;
+      note("snapScreen", { at, dir });
+      return {
+        frame: screen,
+        scale: display.scale,
+        image: `${dir}/screen-${snaps}.png`,
+        blur: `${dir}/screen-${snaps}-blur.png`,
+        blurScale: display.scale / 14,
+      };
+    },
+    writePng(bytes, dest): Shot {
+      if (!dest.startsWith("/") || !dest.endsWith(".png")) throw Error("图片要存到绝对路径的 .png：" + dest);
+      const pixels = pngSize(bytes);
+      note("writePng", { dest, pixels });
+      return { path: dest, pixels };
+    },
+    copyPng: (path) => note("copyPng", path),
+    saveAs(name) {
+      note("saveAs", name);
+      return saveTo;
+    },
     overlayBeat: () => false,
     blockMainForTest: () => false,
     chooseFolder(start) {
@@ -295,6 +330,12 @@ export function createMockOS(options: MockOptions = {}): MockOS {
       f.updatedAt = now();
       note("saveItem", saved);
       return { ...saved };
+    },
+    deleteShot(path, shot) {
+      const f = folder(path);
+      const user = f.items.find((i) => i.shots.includes(shot));
+      if (user) throw Error(`第 ${user.n} 条还在用这张图：${shot}`);
+      note("deleteShot", { path, shot });
     },
     deleteItem(path, n) {
       const f = folder(path);
@@ -361,6 +402,11 @@ export function createMockOS(options: MockOptions = {}): MockOS {
           return { text, frame: t.frame, cuts };
         });
       return { text: lines.map((l) => l.text).join("\n"), source: "ocr", lines };
+    },
+    // 更新前核对签名：替身里装的都是同一个签名（签名不同的情形由更新源替身给，见 Preview 的 preview.update）
+    updateSigner(appId) {
+      note("updateSigner", appId);
+      return null;
     },
     elementsIn(rect) {
       const covers = (e: Element) =>

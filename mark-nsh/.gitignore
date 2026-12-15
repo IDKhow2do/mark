@@ -1,2 +1,5 @@
 .nsh/
 target/
+# 签名钥匙不进库（见 RELEASING.md）
+keys/
+*.secret

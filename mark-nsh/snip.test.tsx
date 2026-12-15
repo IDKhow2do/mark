@@ -1,0 +1,250 @@
+/**
+ * [INPUT]: 依赖 nsh/test、Preview.tsx（替身系统层：屏幕正中是「立即购买」120×32，屏幕倍数 2；截屏、写图、复制、另存为记入 Storage "mock.journal"；
+ *           导出换成只有 PNG 头的替身 fakePng，宽高是选区的像素；preview.saveAs 是「用户」在另存为窗口里选的路径）。
+ * [OUTPUT]: 验证截图：⌥⌘A 与把手按钮都能开，悬停吸附控件并露像素尺寸，单击选它、拖动框一块；方向键挪选区（⇧ 十倍）；
+ *           矩形、箭头、编号、文字各画一笔，⌘Z 撤销、⇧⌘Z 重做；复制（回车）、存进当前组（⌘S）、另存为（取消留在截图里，选好才写）、钉在屏上；
+ *           钉图先拿着键盘（⌘C 复制、Esc 关），右键菜单是 Mark 自己画的（复制、关掉）；Esc 先放弃打的字，再放弃截图；没授权时不截、指去系统设置。
+ * [POS]: 截图与钉图的端到端回归。钉图的缩放、透明度与拖动的算术在 pin.test.ts；真窗口里的截图、复制与钉图在 probes 的验收跑。
+ * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+ */
+import { expect, open, test, type App } from "nsh/test";
+
+const SURFACE = "snip-surface";
+const BUY = { x: 900, y: 524, w: 120, h: 32 }; // 「立即购买」，全局 pt（屏幕原点 0,0）
+
+async function mark(storage: Record<string, string> = {}) {
+  const app = await open("./Preview.tsx", { platform: "macos", storage: { "preview.seed": "none", ...storage } });
+  await app.waitFor("handle");
+  return app;
+}
+const journal = (app: App) => JSON.parse(app.storage()["mock.journal"] ?? "[]") as { op: string; args: any }[];
+const ops = (app: App, op: string) => journal(app).filter((j) => j.op === op).map((j) => j.args);
+const tap = (app: App, x: number, y: number) => app.touch([{ id: 1, actions: [{ type: "down", target: SURFACE, position: { x, y } }, { type: "up" }] }]);
+const sweep = (app: App, from: { x: number; y: number }, to: { x: number; y: number }) =>
+  app.touch([
+    {
+      id: 1,
+      actions: [
+        { type: "down", target: SURFACE, position: from },
+        { type: "move", position: { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 } },
+        { type: "move", position: to },
+        { type: "up" },
+      ],
+    },
+  ]);
+const sel = (app: App) => {
+  const l = app.layout("snip-sel")!;
+  return { x: l.x, y: l.y, w: l.width, h: l.height };
+};
+const ink = (app: App) => app.accessibility("snip-ink")?.name ?? "";
+// ⌥⌘A 开截图，等截下的画面到
+async function snip(app: App) {
+  await app.keyboard.press("mod+alt+a");
+  await app.waitFor(SURFACE);
+  await app.waitUntil(() => ops(app, "snapScreen").length === 1);
+  await app.waitFor("snip-frozen");
+}
+// 第二次截图（截屏记录已有一次）
+async function snip2(app: App) {
+  await app.wait(300); // 快捷键 220ms 内的重复只算一次
+  await app.keyboard.press("mod+alt+a");
+  await app.waitFor(SURFACE);
+  await app.waitUntil(() => ops(app, "snapScreen").length === 2);
+}
+// 框一块（屏幕坐标）
+async function frame(app: App, r: { x: number; y: number; w: number; h: number }) {
+  await sweep(app, { x: r.x, y: r.y }, { x: r.x + r.w, y: r.y + r.h });
+  await app.waitFor("snip-bar");
+}
+
+test("⌥⌘A 开截图：悬停吸附控件露像素尺寸，单击选它、压暗让出选区；工具条出现；Esc 放弃", async () => {
+  const app = await mark();
+  await snip(app);
+  expect(app.shows("snip-hint")).toBe(true);
+  await app.hover(SURFACE); // 正中：「立即购买」
+  await app.waitFor("snip-hover");
+  const h = app.layout("snip-hover")!;
+  expect({ x: h.x, y: h.y, w: h.width, h: h.height }).toEqual(BUY);
+  expect(app.texts()).toContain("240 × 64"); // 120×32 pt，2 倍屏
+  await tap(app, 960, 540);
+  await app.waitFor("snip-bar");
+  expect(sel(app)).toEqual(BUY);
+  // 压暗让出选区：上方一条到选区顶，左边一条到选区左边
+  expect(app.layout("snip-dim-top")!.height).toBe(BUY.y);
+  expect(app.layout("snip-dim-left")!.width).toBe(BUY.x);
+  expect(app.shows("snip-dim")).toBe(false);
+  expect(app.shows("snip-hint")).toBe(false);
+  expect(app.shows("snip-hover")).toBe(false);
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows(SURFACE));
+  expect(ops(app, "writePng")).toEqual([]);
+});
+
+test("把手上的截图按钮也能开；拖动框一块，方向键挪 1pt、⇧ 挪 10pt，不出屏", async () => {
+  const app = await mark();
+  await app.hover("handle");
+  await app.waitFor("snip");
+  await app.press("snip");
+  await app.waitFor(SURFACE);
+  await frame(app, { x: 100, y: 200, w: 300, h: 150 });
+  expect(sel(app)).toEqual({ x: 100, y: 200, w: 300, h: 150 });
+  expect(app.texts()).toContain("600 × 300");
+  await app.keyboard.press("right");
+  await app.keyboard.press("down");
+  expect(sel(app)).toEqual({ x: 101, y: 201, w: 300, h: 150 });
+  await app.keyboard.press("shift+left");
+  await app.keyboard.press("shift+up");
+  expect(sel(app)).toEqual({ x: 91, y: 191, w: 300, h: 150 });
+  for (let i = 0; i < 12; i++) await app.keyboard.press("shift+left");
+  expect(sel(app).x).toBe(0);
+  // 拖选区里面：整块挪
+  await sweep(app, { x: 150, y: 250 }, { x: 250, y: 300 });
+  await app.waitFor("snip-bar");
+  expect(sel(app)).toEqual({ x: 100, y: 241, w: 300, h: 150 });
+});
+
+test("标注：矩形、箭头、编号、文字各一笔；⌘Z 撤销、⇧⌘Z 重做；画在选区外的不算", async () => {
+  const app = await mark();
+  await snip(app);
+  await frame(app, { x: 200, y: 200, w: 600, h: 400 });
+  await app.press("snip-rect");
+  await sweep(app, { x: 250, y: 250 }, { x: 400, y: 350 });
+  await app.press("snip-arrow");
+  await sweep(app, { x: 500, y: 500 }, { x: 420, y: 360 });
+  await app.press("snip-number");
+  await tap(app, 600, 300);
+  await tap(app, 650, 300);
+  expect(ink(app)).toBe("rect arrow number:1 number:2");
+  // 选区外：不画，也不重新框（已经画了东西）
+  await app.press("snip-rect");
+  await sweep(app, { x: 900, y: 700 }, { x: 1000, y: 800 });
+  expect(ink(app)).toBe("rect arrow number:1 number:2");
+  expect(sel(app)).toEqual({ x: 200, y: 200, w: 600, h: 400 });
+  // 文字：点下处出输入框，回车收下
+  await app.press("snip-text");
+  await tap(app, 300, 500);
+  await app.waitFor("snip-typing");
+  await app.type("snip-typing", "这里太挤");
+  await app.submit("snip-typing");
+  await app.waitUntil(() => !app.shows("snip-typing"));
+  expect(ink(app)).toBe("rect arrow number:1 number:2 text:这里太挤");
+  // 撤销两笔，重做一笔
+  await app.keyboard.press("mod+z");
+  await app.keyboard.press("mod+z");
+  expect(ink(app)).toBe("rect arrow number:1");
+  await app.keyboard.press("shift+mod+z");
+  expect(ink(app)).toBe("rect arrow number:1 number:2");
+  // 撤销按钮同样；新画一笔后不能再重做
+  await app.press("snip-undo");
+  expect(app.enabled("snip-redo")).toBe(true);
+  await app.press("snip-rect");
+  await sweep(app, { x: 220, y: 220 }, { x: 260, y: 260 });
+  expect(app.enabled("snip-redo")).toBe(false);
+  expect(ink(app)).toBe("rect arrow number:1 rect");
+  // 打字时 Esc 只放弃这段字，再按一次才放弃截图
+  await app.press("snip-text");
+  await tap(app, 300, 400);
+  await app.waitFor("snip-typing");
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("snip-typing"));
+  expect(app.shows(SURFACE)).toBe(true);
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows(SURFACE));
+});
+
+test("复制（回车）：按原分辨率写图并放进剪贴板，截图层收起", async () => {
+  const app = await mark();
+  await snip(app);
+  await frame(app, { x: 100, y: 100, w: 200, h: 100 });
+  await app.press("snip-rect");
+  await sweep(app, { x: 120, y: 120 }, { x: 200, y: 160 });
+  await app.keyboard.press("enter");
+  await app.waitUntil(() => ops(app, "copyPng").length === 1);
+  const [written] = ops(app, "writePng");
+  expect(written.pixels).toEqual({ w: 400, h: 200 });
+  expect(written.dest).toBe("/tmp/mark-mock/snip/screen-1-out.png");
+  expect(ops(app, "copyPng")).toEqual([written.dest]);
+  await app.waitFor("text:已复制截图");
+  expect(app.shows(SURFACE)).toBe(false);
+});
+
+test("存进当前组（⌘S）：成为一条图片批注，图在组的 shots/ 里", async () => {
+  const app = await mark();
+  await snip(app);
+  await frame(app, { x: 100, y: 100, w: 200, h: 100 });
+  await app.keyboard.press("mod+s");
+  await app.waitUntil(() => app.texts().some((t) => t.startsWith("截图已存进「")));
+  const [written] = ops(app, "writePng");
+  expect(written.dest).toMatch(/\/shots\/001-paste\.png$/);
+  expect(written.pixels).toEqual({ w: 400, h: 200 });
+  const item = ops(app, "saveItem").find((s) => s.kind === "image");
+  expect(item).toBeTruthy();
+  expect(app.texts().some((t) => /^截图已存进「.+」第 1 条$/.test(t))).toBe(true);
+});
+
+test("另存为：取消就留在截图里接着改；选好路径才写", async () => {
+  const cancel = await mark();
+  await snip(cancel);
+  await frame(cancel, { x: 100, y: 100, w: 200, h: 100 });
+  await cancel.press("snip-saveAs");
+  await cancel.waitUntil(() => ops(cancel, "saveAs").length === 1);
+  expect(ops(cancel, "saveAs")[0]).toMatch(/^截图 \d{4}-\d{2}-\d{2} \d{2}\.\d{2}\.\d{2}\.png$/);
+  expect(cancel.shows("snip-bar")).toBe(true);
+  expect(ops(cancel, "writePng")).toEqual([]);
+
+  const app = await mark({ "preview.saveAs": "/tmp/mark-mock/out/截图.png" });
+  await snip(app);
+  await frame(app, { x: 100, y: 100, w: 200, h: 100 });
+  await app.keyboard.press("shift+mod+s");
+  await app.waitUntil(() => ops(app, "writePng").length === 1);
+  expect(ops(app, "writePng")[0].dest).toBe("/tmp/mark-mock/out/截图.png");
+  await app.waitFor("text:已另存为 截图.png");
+  expect(app.shows(SURFACE)).toBe(false);
+});
+
+test("钉在屏上：1:1 钉在选区处，先拿着键盘（⌘C 复制、Esc 关）；右键是 Mark 自己的菜单", async () => {
+  const app = await mark();
+  await snip(app);
+  await frame(app, { x: 300, y: 200, w: 240, h: 120 });
+  await app.press("snip-pin");
+  await app.waitFor("pin-1-0");
+  expect(app.shows(SURFACE)).toBe(false);
+  expect(ops(app, "writePng")[0]).toEqual({ dest: "/tmp/mark-mock/snip/pin-1.png", pixels: { w: 480, h: 240 } });
+  const pin = app.window("pin-1-0").state()!.bounds;
+  expect(pin).toEqual({ origin: { x: 300, y: 200 }, size: { width: 240, height: 120 } });
+  expect(app.accessibility("pin-1-0")!.name).toBe("钉图 100% 透明度 100%");
+  // 右键：没有系统菜单，开的是 Mark 画的那块
+  await app.rightClick("pin-1-0");
+  await app.waitFor("pin-menu");
+  expect(app.menu()).toBe(null);
+  for (const id of ["copy", "save", "saveAs", "reset", "close"]) expect(app.shows("pin-menu-" + id)).toBe(true);
+  await app.press("pin-menu-copy");
+  await app.waitUntil(() => ops(app, "copyPng").length === 1);
+  expect(ops(app, "copyPng")[0]).toBe("/tmp/mark-mock/snip/pin-1.png");
+  expect(app.shows("pin-menu")).toBe(false);
+  await app.rightClick("pin-1-0");
+  await app.waitFor("pin-menu");
+  await app.press("pin-menu-close");
+  await app.waitUntil(() => !app.shows("pin-1-0"));
+  expect(app.windowIds()).not.toContain("pin-1-0");
+  // 再钉一张：钉完就拿着键盘，⌘C 复制，Esc 关
+  await snip2(app);
+  await frame(app, { x: 600, y: 300, w: 100, h: 100 });
+  await app.press("snip-pin");
+  await app.waitFor("pin-2-0");
+  await app.waitUntil(() => app.window("pin-2-0").state()?.focused === true);
+  await app.keyboard.press("mod+c");
+  await app.waitUntil(() => ops(app, "copyPng").length === 2);
+  expect(ops(app, "copyPng")[1]).toBe("/tmp/mark-mock/snip/pin-2.png");
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("pin-2-0"));
+});
+
+test("没有屏幕录制授权：不截屏，说一句并打开系统设置", async () => {
+  const app = await mark({ "preview.permissions": JSON.stringify({ screen: false }) });
+  await app.keyboard.press("mod+alt+a");
+  await app.waitFor("text:截图要先开「屏幕录制」授权");
+  expect(app.shows(SURFACE)).toBe(false);
+  expect(ops(app, "snapScreen")).toEqual([]);
+  expect(ops(app, "openPermissionSettings")).toEqual(["screen"]);
+});

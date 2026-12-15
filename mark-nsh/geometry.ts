@@ -22,7 +22,7 @@ export type Side = "left" | "right";
 // ---- 尺寸（pt）。把手是唯一常驻的东西：收起时一颗小胶囊，悬停时朝有空的一侧展开，贴边后收成细条 ----
 // 把手内部的排布：抓手一端留 padStart，另一端留 padEnd；按钮分两组，组间一道分隔线（左右各留一点）；
 // 末尾紧跟一个窄的下拉箭头 review（审阅当前组）
-export const HANDLE = { padStart: 10, grip: 6, gripGap: 7, button: 30, gap: 2, sep: 13, review: 24, padEnd: 5, groups: [2, 4] } as const;
+export const HANDLE = { padStart: 10, grip: 6, gripGap: 7, button: 30, gap: 2, sep: 13, review: 24, padEnd: 5, groups: [3, 4] } as const;
 // 每个按钮中心离抓手那一端的距离（按排布顺序）；展开时的总宽由它推出
 function slots(): number[] {
   const h = HANDLE;
@@ -43,7 +43,7 @@ function slots(): number[] {
   return centers;
 }
 const SLOTS = slots();
-export const SLOT = SLOTS.slice(0, -1); // 标注、文字 | 交出去、新建组、历史、撤销、审阅
+export const SLOT = SLOTS.slice(0, -1); // 标注、文字、截图 | 交出去、新建组、历史、撤销、审阅
 export const PILL = { w: HANDLE.padStart + HANDLE.grip + HANDLE.gripGap + HANDLE.button + HANDLE.padEnd, h: 40 };
 export const OPEN = { w: SLOTS[SLOTS.length - 1]!, h: PILL.h };
 export const TIP_ROOM = 36; // 把手旁给提示留的高度（提示 24 + 间隙 + 阴影）

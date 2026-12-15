@@ -1,6 +1,6 @@
 // [INPUT]: 依赖 uia（界面树与选区）、shot（截图、OCR、剪贴板图片）与 Win32 的显示器、光标、DPI 查询。
 // [OUTPUT]: 提供 Windows 版 permissions、open_permission_settings、pointer、hit_test、selected_text、capture、read_text、
-//           clipboard_image、Still / freeze / keep、window（拍改后图，未做，明确报错）、elements_in（暂为空）、reveal、choose_folder（IFileOpenDialog 选文件夹）、cloud_place（OneDrive）、overlay_beat（看门狗，未做）、take_keyboard（交给 NSH）、push_key（Ctrl 单独按着）与 listen / heard / stop_listening（听写未做，明确报错），以及物理像素与逻辑点的换算（to_logical、to_physical、rect_to_logical）。
+//           clipboard_image、Still / freeze / keep、window（拍改后图，未做，明确报错）、elements_in（暂为空）、reveal、choose_folder（IFileOpenDialog 选文件夹）、copy_png / save_as（截图的复制与另存为，未做，明确报错）、cloud_place（OneDrive）、overlay_beat（看门狗，未做）、take_keyboard（交给 NSH）、push_key（Ctrl 单独按着）与 listen / heard / stop_listening（听写未做，明确报错），以及物理像素与逻辑点的换算（to_logical、to_physical、rect_to_logical）。
 // [POS]: mark-os 的 Windows 实现（10 2004+）。函数签名与 mac 模块一致，由 lib.rs 按 cfg 选用。
 //        本机是 Mac：这里只经过 cargo check，运行时未验证。
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -171,6 +171,16 @@ pub fn window(_bundle: &str, _title: &str) -> Result<Option<Still>> {
 /// 框里的元素：Windows 暂不读（UI Automation 遍历另做），返回空。
 pub fn elements_in(_rect: Rect) -> Vec<crate::types::Element> {
     Vec::new()
+}
+
+/// 截图放上剪贴板：还没做（截图在 Windows 上只经过编译），明确报错，界面写一句并给「另存为」。
+pub fn copy_png(_: &Path) -> Result<()> {
+    Err(Error::new("Windows 上还不能复制截图，请用另存为"))
+}
+
+/// 另存为窗口：还没做（IFileSaveDialog），明确报错。
+pub fn save_as(_: &str) -> Result<Option<String>> {
+    Err(Error::new("Windows 上还没有另存为窗口"))
 }
 
 /// 系统的选文件夹窗口（IFileOpenDialog + FOS_PICKFOLDERS，自带新建文件夹），从 start 开始。取消或出错为 None。

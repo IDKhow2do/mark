@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 nsh/test、Preview.tsx（替身系统层：屏幕正中是「立即购买」，链为 按钮 < 定价卡片 < 画布 < 窗口）。
- * [OUTPUT]: 验证悬停链变粗变细、就地输入贴近点击处并夹在屏内、一套手势（单击选元素、拖动框区域、⌥ 单击记位置、
+ * [OUTPUT]: 验证悬停链变粗变细（小签上露「外一圈 › 这一圈 › 里一圈」后淡回名字；「↑ 选大一圈 · ↓ 选小一圈」只在第一次换之前出现，跨启动记得）、就地输入贴近点击处并夹在屏内、一套手势（单击选元素、拖动框区域、⌥ 单击记位置、
  *           文字开关开着时拖动框文字）、手势提示、确认写入项目并截图、选区直达、一次 Esc 的行为、
  *           输入框里粘贴图片即记下、撤销（把手按钮与 ⌘Z）只删这次刚记下的一条。
  * [POS]: 拾取流程的端到端回归。
@@ -57,12 +57,21 @@ test("按住说话：输入框顶上一行换成「正在听」与波形，没�
   await denied.waitFor("text:没有麦克风授权：系统设置 › 隐私与安全性 › 麦克风");
 });
 
-test("悬停取最深元素，↑↓ 沿链变粗变细，单击按所选粒度", async () => {
+test("悬停取最深元素，↑↓ 沿链变粗变细，小签上露层级后淡回名字，单击按所选粒度", async () => {
   const app = await mark();
   await app.press("pick");
   await app.hover(SURFACE);
   await app.waitFor("text:按钮 · 立即购买");
-  for (const name of ["分组 · 定价卡片", "滚动区 · 画布", "窗口 · 示例 — 定价页"]) {
+  expect(app.texts()).toContain("↑ 选大一圈 · ↓ 选小一圈"); // 第一次换粒度之前写明，小签上没有一排小格
+  await app.keyboard.press("up");
+  await app.waitFor("chip-crumb"); // 外一圈 › 这一圈 › 里一圈，只写角色名
+  for (const role of ["滚动区", "分组", "按钮"]) expect(app.texts()).toContain(role);
+  expect(app.texts()).not.toContain("分组 · 定价卡片");
+  expect(app.texts()).toContain("↑↓"); // 换过一次，提示收成 ↑↓，记下不再出现
+  expect(app.storage()["mark.tip.step"]).toBe("1");
+  await app.waitFor("text:分组 · 定价卡片"); // M.crumb 后淡回名字
+  expect(app.shows("chip-crumb")).toBe(false);
+  for (const name of ["滚动区 · 画布", "窗口 · 示例 — 定价页"]) {
     await app.keyboard.press("up");
     await app.waitFor("text:" + name);
   }
@@ -76,6 +85,15 @@ test("悬停取最深元素，↑↓ 沿链变粗变细，单击按所选粒度"
   expect(app.texts()).toContain("分组 · 定价卡片");
   // 输入框在卡片正下方 10pt、左缘对齐卡片
   expect(box(app, "composer")).toMatchObject({ x: 800, y: 610 });
+});
+
+test("「↑ 选大一圈 · ↓ 选小一圈」看过就不再出现（跨启动）", async () => {
+  const app = await mark({ "mark.tip.step": "1" });
+  await app.press("pick");
+  await app.hover(SURFACE);
+  await app.waitFor("text:按钮 · 立即购买");
+  expect(app.texts()).toContain("↑↓");
+  expect(app.texts()).not.toContain("↑ 选大一圈 · ↓ 选小一圈");
 });
 
 test("就地输入贴着框的下边，角落里夹回屏内", async () => {
@@ -308,17 +326,18 @@ test("输入框里粘贴图片：这条立刻记下拿到编号，图存成 NNN-
   await app.paste("note", { files: ["icons/Mark.png"] });
   await app.waitFor("pin-1"); // 已记下
   expect(app.shows("composer")).toBe(true); // 输入框还在
-  await app.waitFor("text:已附 1 张图"); // 输入框上标出已附图
+  await app.waitFor("image-1-1"); // 输入框下方一排缩略图
   expect(pasted(app)).toMatch(/\/shots\/001-paste\.png$/);
+  expect(app.value("note")).toBe("参考这张[图片 #1]"); // 光标处插入指代
   await app.paste("note", { text: "的配色" });
-  expect(app.value("note")).toBe("参考这张的配色"); // 文字照常插入
+  expect(app.value("note")).toBe("参考这张[图片 #1]的配色"); // 文字照常插入
   await app.submit("note");
   await app.waitFor("composer", { state: "gone" });
   expect(app.shows("pin-2")).toBe(false); // 回车没有再记一条
   await app.keyboard.press("escape");
   await handle(app, "history");
-  await app.waitFor("text:参考这张的配色");
-  expect(app.shows("shot-shots/001-paste.png")).toBe(true);
+  await app.waitFor("text:参考这张[图片 #1]的配色");
+  expect(app.shows("image-1-1")).toBe(true);
 });
 
 test("撤销：把手上的撤销与 ⌘Z 只删这次刚记下的一条，编号一起消失；没有可撤销的时按钮是灰的", async () => {

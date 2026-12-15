@@ -1,15 +1,16 @@
 /**
  * [INPUT]: 依赖 os.native.ts 的真实系统层、os.mock.ts（只借它的内存项目文件夹）、system 的 install、Mark 的 launch、
- *           pick 的拾取状态、悬停与开始、ui 的提示与审阅下拉、geometry 的 anchorNear、Composer 的尺寸、NSH 的 effect。
+ *           pick 的拾取状态、悬停与开始、snip 与 pin 的截图与钉图状态、ui 的提示与审阅下拉、geometry 的 anchorNear、Composer 的尺寸、NSH 的 effect。
  * [OUTPUT]: 真机验收入口（proof/run.mjs 打包运行）：读屏、冻结截图、识字、拿键盘都是真的；项目文件夹在内存里，
  *           根在 /tmp/mark-proof（截图照常写到那里），不碰用户的 ~/Mark（旧版 ~/Documents/Mark）与设置，也不搬家。
  *           不注册 ⌥⌘M（用户自己的 Mark 在用）；启动后自动开始拾取一次，之后由驱动脚本点把手上的「标注」再开始；
  *           左下角一个小按钮 probe-keep 代替快捷键：开始拾取并留着项目面板（验收批注 Mark 自己的面板）。
- *           剪贴板不碰：clipboardImage（同步与后台）改截夹具窗口左上一角；验收脚本也不按 ⌘V。日志只记夹具里的名字与文字。
+ *           剪贴板只在截图验收里碰：复制截图时放上去并读回核对（之前不读）；clipboardImage（同步与后台）改截夹具窗口左上一角；验收脚本也不按 ⌘V。日志只记夹具里的名字与文字。
  *           每一步在标准输出打一行 PROOF {json}（带毫秒时间戳 t）：拾取开关、草稿、输入框位置、打的字、记下的批注、拿键盘的结果、
  *           草稿里合成一条的几个元素与 ⌘ 拖的箭头、冻结与切图、识字与框内元素、显示器可见区、悬停的元素、提示条、空回车的提醒、审阅下拉开关、删除，
  *           框文字的预读（夹具的行；夹具标题带「慢识字」时故意慢 SLOW_OCR）、拖动中高亮几段、框旁的「正在识别 / 没读到」与它的位置，
  *           看门狗（真的）：⌃⌥⇧H / ⌃⌥⇧G 让界面线程忙 HANG / HANG_SHORT 毫秒、⌃⌥⇧J 堵住主线程 BLOCK 毫秒，被救时记 rescued；
+ *           截图（真的：截屏、写图、复制后在本进程读回刚放上剪贴板的那张核对像素；导出的图另存到 /tmp/mark-proof/s20-export-N.png）、选区与标注、钉图的范围缩放与透明度，
  *           按住说话的键（真的）与开始、停止听写（替身给固定一句 SPOKEN，不开麦克风、不弹授权框），拖把手的影子（位置、收起几成、朝向、磁吸）与落点（每次启动先清掉把手的位置，从默认处起），拍改后图（真的：找回夹具窗口单独截）。
  * [POS]: 只给 proof/ 的夹具验收用，不进正式包（正式入口是 App.tsx）。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -25,6 +26,8 @@ import type { MarkOS, MarkOSAsync } from "./os";
 import { createMockOS } from "./os.mock";
 import { os, osAsync } from "./os.native";
 import { chosen, draft, hovered, nudge, picking, reading, say, selecting, start, textLines, textOn, whisper } from "./pick";
+import { focusedPin, pinRect, pins } from "./pin";
+import { busy, sel, session, shapes, tool } from "./snip";
 import { whisperAt } from "./Stage";
 import { talk } from "./talk";
 import { install } from "./system";
@@ -72,6 +75,7 @@ const sync: MarkOS = {
   },
   sourceDir: () => os.sourceDir(),
   ownPid: () => os.ownPid(),
+  snipDir: () => os.snipDir(),
   root: () => folders.root(),
   setRoot: (path) => folders.setRoot(path),
   migrateRoot: () => null, // 验收不碰用户的根目录
@@ -88,6 +92,7 @@ const sync: MarkOS = {
     log("deleted", { path, n });
     return folders.deleteItem(path, n);
   },
+  deleteShot: (path, shot) => folders.deleteShot(path, shot),
   reveal: (path) => log("reveal", { path }),
   pushKey: (key) => {
     const k = os.pushKey(key);
@@ -106,6 +111,7 @@ const sync: MarkOS = {
   },
   blockMainForTest: (ms) => os.blockMainForTest(ms),
 };
+let exported = 0;
 const later: MarkOSAsync = {
   ...osAsync,
   takeKeyboard: async (frame) => {
@@ -165,6 +171,24 @@ const later: MarkOSAsync = {
     const shots = await osAsync.keepFrozen(id, spec);
     log("keepFrozen", { id, spec, shots });
     return shots;
+  },
+  // 截图（真的）：截下的整屏只在缓存里，不进日志；导出的图另存一份到 /tmp/mark-proof 供验收看
+  snapScreen: async (at, dir) => {
+    const snap = await osAsync.snapScreen(at, dir);
+    log("snapScreen", { frame: snap.frame, scale: snap.scale, dir });
+    return snap;
+  },
+  writePng: async (bytes, dest) => {
+    const shot = await osAsync.writePng(bytes, dest);
+    const copy = await osAsync.writePng(bytes, `${ROOT}/s20-export-${++exported}.png`);
+    log("writePng", { dest, pixels: shot.pixels, copy: copy.path });
+    return shot;
+  },
+  // 复制（真的，会换掉剪贴板里的东西）：放上去之后在本进程里读回刚放的那张，核对像素；之前不读剪贴板
+  copyPng: async (path) => {
+    await osAsync.copyPng(path);
+    const back = os.clipboardImage(`${ROOT}/s20-pasteboard.png`);
+    log("copyPng", { path, pasteboard: back?.pixels ?? null });
   },
 };
 install(sync, later);
@@ -277,3 +301,10 @@ effect(() => {
   const l = landing();
   if (l) log("landing", { to: l.to });
 });
+// 截图：开没开、截下的画面到没到、选区、工具、画了什么；钉图：每张的范围、缩放、透明度，拿着键盘的是哪张
+effect(() => {
+  const s = session();
+  log("snip", s ? { on: true, snap: !!s.snap, sel: sel(), tool: tool(), shapes: shapes().map((x) => x.tool), busy: busy() } : { on: false });
+});
+effect(() => log("pins", { list: pins().map((p) => ({ id: p.id, rect: pinRect(p), at: p.at, zoom: p.zoom, opacity: p.opacity })), focused: focusedPin() }));
+

@@ -1,10 +1,10 @@
 // [INPUT]: 依赖 CoreGraphics 的事件与窗口列表、AppKit 的前台应用与图片读取；环境变量 FX_PID（夹具）与 PROBE_PID（验收用的 Mark）。
-// [OUTPUT]: 命令行 drive <命令>…：check | bounds | front | focus x y | move x y | click x y | shiftclick x y | drag x1 y1 x2 y2 |
+// [OUTPUT]: 命令行 drive <命令>…：check | bounds | front | focus x y | move x y | click x y | dclick x y（双击）| scroll x y dy [alt]（滚轮，正为往上，可带 ⌥）| shiftclick x y | drag x1 y1 x2 y2 |
 //           cmddrag x1 y1 x2 y2（按着 ⌘ 拖）| down x y / dragto x y / up x y（分步拖，中间可截帧）| release x y（中止后松开）| ctrl down|up（单独按住 ⌃）|
 //           frames x y w h 张数 前缀（连拍一块，只画夹具与验收用的 Mark 的窗口，别的应用一律不进图）| overlay（只读：拾取层在不在）|
 //           key hang / hangshort / block（⌃⌥⇧H / ⌃⌥⇧G / ⌃⌥⇧J：看门狗验收）/ a |
 //           type 文字 | key esc|return|shiftreturn|cmdz（没有 ⌘V：粘贴会带上用户剪贴板的内容） | wait ms | inspect 图片.png |
-//           compare 图a.png 图b.png（缩小后逐点比，平均差多少）|
+//           compare 图a.png 图b.png（缩小后逐点比，平均差多少）| pixel 图.png x y（一点的 sRGB 颜色）|
 //           ax（列出验收用的 Mark 的界面元素）| press 标识 | hoverid 标识 | user（用户有没有在动）。每条命令一行输出，DRIVE abort 即中止。
 // [POS]: proof/ 的受保护输入驱动。合成的键鼠只送给自己的夹具和验收用的 Mark：每个事件前检查屏幕没锁、
 //        前台应用是二者之一（focus 例外：它只点夹具自己的窗口把它叫到前台），鼠标落点上最上面的非系统窗口属于二者之一，
@@ -235,6 +235,39 @@ while !args.isEmpty {
     mouse(.mouseMoved, p); pause(120)
     mouse(.leftMouseDown, p); pause(60)
     mouse(.leftMouseUp, p)
+  case "dclick":
+    // 双击（钉图双击关掉）：第二下带 clickState 2
+    let p = CGPoint(x: num(), y: num())
+    guardPoint(p)
+    mouse(.mouseMoved, p); pause(120)
+    for n in 1...2 {
+      for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+        userQuiet()
+        let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: .left)!
+        e.setIntegerValueField(.mouseEventClickState, value: Int64(n))
+        e.post(tap: .cghidEventTap)
+        posted()
+        pause(40)
+      }
+    }
+  case "scroll":
+    // 在 x y 处滚 dy 像素（正为往上滚），可带 alt（⌥ 加滚轮）；分 6 下送，像触控板
+    let p = CGPoint(x: num(), y: num())
+    let dy = Int32(num())
+    let alt = args.first == "alt"
+    if alt { args.removeFirst() }
+    guardPoint(p)
+    mouse(.mouseMoved, p); pause(120)
+    for _ in 0..<6 {
+      guardPoint(p)
+      userQuiet()
+      let e = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 1, wheel1: dy / 6, wheel2: 0, wheel3: 0)!
+      e.location = p
+      e.flags = alt ? .maskAlternate : []
+      e.post(tap: .cghidEventTap)
+      posted()
+      pause(30)
+    }
   case "shiftclick":
     // 按着 ⇧ 单击（合成一条）
     let p = CGPoint(x: num(), y: num())
@@ -391,6 +424,14 @@ while !args.isEmpty {
     }
     let n = Double(w * h)
     print(String(format: "DRIVE inspect %d %d teal=%.3f red=%d white=%.3f", w, h, Double(teal) / n, red, Double(white) / n))
+  case "pixel":
+    // 图上一点的颜色，换成 sRGB（只读）：核对导出的图与屏上颜色一致
+    let path = args.removeFirst()
+    let (x, y) = (Int(num()), Int(num()))
+    guard let image = NSImage(contentsOfFile: path), let data = image.tiffRepresentation, let rep = NSBitmapImageRep(data: data),
+      let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)
+    else { fail("读不了 \(path)") }
+    print("DRIVE pixel r=\(Int((c.redComponent * 255).rounded())) g=\(Int((c.greenComponent * 255).rounded())) b=\(Int((c.blueComponent * 255).rounded()))")
   case "compare":
     // 两张图缩到 24×24 后逐点比，平均每通道差多少（0–255，只读）：判断冻结的截图是不是屏上那块
     func thumb(_ path: String) -> [UInt8] {

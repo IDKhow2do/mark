@@ -1,25 +1,29 @@
 /**
- * [INPUT]: 依赖 projects 的当前组、批注读取与 editSay / removeItem，prompt 的 describe，dock 的把手位置、展开范围与屏幕，
- *           geometry 的 dropAt，Handle 的停留计时（holdHandle / collapseSoon），ui 的审阅下拉与面板开关，prefs 的 openSettings（顶行右边的齿轮），
+ * [INPUT]: 依赖 projects 的当前组、批注读取与 editSay / removeItem / attachPaste，prompt 的 describe，dock 的把手位置、展开范围与屏幕，
+ *           attach 的图片指代与原子编辑、Attachments 的看大图，geometry 的 dropAt，Handle 的停留计时（holdHandle / collapseSoon），ui 的审阅下拉与面板开关，prefs 的 openSettings（顶行右边的齿轮，update 的 hasUpdate 时齿轮上一个小点），
  *           self 的部件登记，design 的纸面、状态按钮与变量，NSH Window / Scroll / Input / createMotion。
  * [OUTPUT]: 提供 ReviewWindow（审阅下拉窗口）、ReviewPanel（下拉本身，预览直接铺用）、reviewBox（下拉的全局位置与大小）
  *           与 escapeReview（Esc 先退改字，再收下拉）。
  * [POS]: 把手上的「审阅」：不开整个面板，在把手下方（贴底时上方）列出当前组的批注，新的在上。
- *        悬停一行出改字与删除（删除点两次确认，同面板）；点一行打开面板的文件夹页并指到那一条。
+ *        悬停一行出改字与删除（删除点两次确认，同面板）；点一行打开面板的文件夹页并指到那一条，点缩略图看大图。
+ *        改字时粘贴图片挂到这条并在光标处插入「[图片 #k]」（整块删）。行高固定，不在行里列一排缩略图。
  *        数据与改动全走 projects.ts，不加系统接口。指针在把手与下拉之间算一处，都离开才收；Esc、点别处也收。
  *        它是不激活应用的面板：打开即拿键盘，前台仍是原应用，收起后不用点回去。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
-import { computed, createMotion, effect, Image, keymap, reduceMotion, Scroll, signal, Text, untracked, View } from "nsh";
+import { computed, createMotion, effect, Image, keymap, reduceMotion, Scroll, signal, Text, untracked, View, type InputRef } from "nsh";
+import { imageNo, keepAtomic, pastedOf, tokenOf } from "./attach";
+import { openViewer, viewing } from "./Attachments";
+import { hasUpdate } from "./update";
 import { Input } from "nsh/base";
 import { Window } from "nsh/desktop";
-import { Badge, C, F, Icon, Label, material, paper, physics, R, S, Separator, SP, T, ToolButton, Z, type Glyph } from "./design";
+import { Badge, C, Dot, F, Icon, Label, material, paper, physics, R, S, Separator, SP, T, ToolButton, Z, type Glyph } from "./design";
 import { dock, openOf, screens, shapeOf } from "./dock";
 import { center, dropAt, screenAt } from "./geometry";
 import { collapseSoon, holdHandle } from "./Handle";
 import type { Item, Rect } from "./os";
 import { picking } from "./pick";
-import { currentProject, editSay, itemsOf, removeItem } from "./projects";
+import { attachPaste, currentProject, editSay, itemsOf, removeItem } from "./projects";
 import { describe } from "./prompt";
 import { Origin, part } from "./self";
 import { openSettings } from "./prefs";
@@ -57,9 +61,12 @@ export function escapeReview(): boolean {
 }
 
 const KIND: Record<Item["kind"], Glyph> = { element: "element", area: "area", point: "point", text: "text", image: "image" };
-// 缩略图：先用局部图，其次粘贴的图
-const thumbOf = (i: Item) => i.shots.find((s) => /-crop\.png$/.test(s)) ?? i.shots.find((s) => /-paste(-\d+)?\.png$/.test(s));
+// 缩略图：先用局部图，其次粘贴的图；点开看的是这两种
+const viewable = (i: Item) => [...i.shots.filter((s) => /-crop\.png$/.test(s)), ...pastedOf(i.shots).map((x) => x.shot)];
+const thumbOf = (i: Item) => viewable(i)[0];
 
+// 正在改的那条的输入框：同一时刻只有一条在改。粘贴图片在后台，回来时行可能已重建，按这里找当下的输入框
+let reviewInput: InputRef | undefined;
 function Row(p: { path: string; item: Item }) {
   const ref = part("Review.row", "审阅的一条");
   const n = p.item.n;
@@ -108,10 +115,21 @@ function Row(p: { path: string; item: Item }) {
       <View style={{ flex: 1, gap: SP.s2 }}>
         {editing() ? (
           <Input
+            ref={(r) => (reviewInput = r)}
             testID={"review-say-" + n}
             autoFocus
             value={draft()}
-            onChange={(e) => draft.set(e.value)}
+            onChange={(e) => {
+              // 「[图片 #k]」是一整块（同就地输入框）
+              const kept = keepAtomic(draft(), e.value);
+              draft.set(kept.value);
+              if (kept.caret !== undefined) queueMicrotask(() => reviewInput?.setSelection(kept.caret!));
+            }}
+            onPaste={(e) => {
+              // 粘贴图片：存进 shots/ 并挂到这条，光标处插入「[图片 #k]」
+              if (e.files.some((f) => f.type.startsWith("image/")))
+                void attachPaste(p.path, n).then((shot) => shot && reviewInput?.insertText(tokenOf(imageNo(shot))));
+            }}
             onSubmit={commit}
             onBlur={commit}
             style={{ fontFamily: F.ui, fontSize: T.sm, color: C.ink, height: Z.controlSm, caretColor: C.mark, borderBottomWidth: 1, borderColor: C.mark }}
@@ -149,11 +167,19 @@ function Row(p: { path: string; item: Item }) {
           )}
         </View>
       ) : shot ? (
-        <Image
+        // 点缩略图看大图（这条的细节图与粘贴的图），不进文件夹页
+        <View
           testID={"review-thumb-" + n}
-          src={"file://" + p.path + "/" + shot}
-          style={{ width: 40, height: 28, borderRadius: R.xs, borderWidth: 1, borderColor: C.line, backgroundColor: C.band }}
-        />
+          role="button"
+          accessibilityLabel="看大图"
+          onPress={() => {
+            const shots = viewable(p.item);
+            openViewer({ path: p.path, shots, index: Math.max(0, shots.indexOf(shot)), host: "window", from: "review" });
+          }}
+          style={{ cursor: "zoom-in" }}
+        >
+          <Image src={"file://" + p.path + "/" + shot} style={{ width: 40, height: 28, borderRadius: R.xs, borderWidth: 1, borderColor: C.line, backgroundColor: C.band }} />
+        </View>
       ) : null}
     </View>
   );
@@ -205,7 +231,9 @@ export function ReviewPanel() {
           }}
           size={REVIEW.head}
           color={C.meta}
-        />
+        >
+          {hasUpdate() ? <Dot id="review-settings-dot" corner /> : null}
+        </ToolButton>
       </View>
       <View style={{ height: SP.s4 }} />
       {items().length ? (
@@ -280,7 +308,7 @@ export function ReviewWindow() {
       closeOnBlur={false}
       // 点别处（Mark 失焦）即收；拾取中拾取层拿走焦点时不收，留着供批注
       onFocusChange={(e) => {
-        if (!e.focused && !picking()) closeReview();
+        if (!e.focused && !picking() && !viewing()) closeReview();
       }}
       closeOnEscape={false}
       defaultPosition={{ x: f.x, y: f.y }}

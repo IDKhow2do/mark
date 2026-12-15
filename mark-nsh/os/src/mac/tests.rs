@@ -263,3 +263,25 @@ fn cloud_place_knows_icloud_drive_and_not_a_plain_folder() {
     assert_eq!(crate::cloud_place(&icloud).as_deref(), Some("iCloud 云盘"));
     assert_eq!(crate::cloud_place("/tmp/mark-root-test/Mark"), None);
 }
+
+#[test]
+fn snap_writes_the_whole_screen_at_native_size_and_a_small_blur_base() {
+    if !capture::screen_allowed() {
+        println!("跳过：本进程（终端）没有「屏幕录制」授权，无法验证截图。");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("mark-os-snip-{}", std::process::id()));
+    let main = screen::display_of(objc2_core_graphics::CGMainDisplayID());
+    let f = main.frame;
+    let snap = crate::snap_screen(Point { x: f.x + 10.0, y: f.y + 10.0 }, &dir.to_string_lossy()).expect("截图");
+    assert_eq!(snap.frame, f);
+    assert_eq!(snap.scale, main.scale);
+    let (w, h, _) = pixel_of(std::path::Path::new(&snap.image), 0, 0);
+    assert_eq!((w as f64, h as f64), ((f.w * main.scale).round(), (f.h * main.scale).round()));
+    let (bw, _, _) = pixel_of(std::path::Path::new(&snap.blur), 0, 0);
+    assert_eq!(bw, w / crate::snip::BLUR);
+    // 再截一屏：上一屏的两张图清掉
+    let again = crate::snap_screen(Point { x: f.x + 10.0, y: f.y + 10.0 }, &dir.to_string_lossy()).expect("再截");
+    assert!(!std::path::Path::new(&snap.image).exists() && std::path::Path::new(&again.image).exists());
+    std::fs::remove_dir_all(&dir).unwrap();
+}

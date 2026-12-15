@@ -1,19 +1,21 @@
 /**
  * [INPUT]: 依赖 projects 的项目与批注读写、root 的换批注文件夹、after 的拍改后图、pick 的 start、prompt 的 describe、dock 的把手位置与屏幕、
- *           geometry 的 beside、ui 的面板状态、prefs 的快捷键与 openSettings、system 的权限查询、self 的部件登记、design 的组件，NSH Window / Scroll / Input。
+ *           geometry 的 beside、ui 的面板状态、prefs 的快捷键与 openSettings、update 的 hasUpdate（有新版本时齿轮上一个小点）、system 的权限查询、self 的部件登记、design 的组件，NSH Window / Scroll / Input。
  * [OUTPUT]: 提供 LibraryWindow（项目面板窗口）、escapeLibrary（Esc 先退编辑，再关面板）、pasteIntoFolder
  *           （文件夹页里直接粘贴：一张图自成一条）与 RootAskBox（换批注文件夹途中的询问，设置窗口也用）。
  * [POS]: 项目即文件夹的界面：列表页新建、进入、换批注文件夹（点路径或「更改…」，云盘里先提醒，原来有组时问搬不搬；见 root.ts），悬停的行与当前组的行露出复制提示词、在访达中显示（复制以前的组不动当前组）；文件夹页改名、打开文件夹、复制提示词、拍改后图、改 / 删 / 继续添加批注，
  *        拍过改后图的条目改前改后并排（没拍成的写原因），
  *        每条右边可复制原话、在访达里选中这一条的文件，
- *        编辑批注时粘贴图片挂到这条（缩略图可去掉）。底部一行写快捷键，齿轮打开设置窗口。从审阅下拉点进来时滚到那一条并用淡朱红标出。
+ *        编辑批注时粘贴图片挂到这条，光标处插入「[图片 #k]」；粘贴的图是一排方形缩略图（Attachments：#k、悬停出 ×、可撤销、点开看大图）。底部一行写快捷键，齿轮打开设置窗口。从审阅下拉点进来时滚到那一条并用淡朱红标出。
  *        拾取中面板不接指针、失焦不收，供批注 Mark 自己。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
-import { effect, Image, keymap, Scroll, signal, Text, View } from "nsh";
+import { effect, Image, keymap, Scroll, signal, Text, View, type InputRef } from "nsh";
+import { imageNo, keepAtomic, pastedOf, tokenOf } from "./attach";
+import { Attachments, hasUndo, viewing } from "./Attachments";
 import { Input } from "nsh/base";
 import { Window } from "nsh/desktop";
-import { Badge, Button, C, enter, F, Label, material, Notice, paper, R, S, Separator, SP, T, ToolButton, Z } from "./design";
+import { Badge, Button, C, Dot, enter, F, Label, material, Notice, paper, R, S, Separator, SP, T, ToolButton, Z } from "./design";
 import { dock, openOf, screens } from "./dock";
 import { beside, screenAt, center } from "./geometry";
 import { reshootAndShow } from "./after";
@@ -32,7 +34,6 @@ import {
   pasteImageItem,
   projects,
   removeItem,
-  removeShot,
   renameProject,
   reveal,
   revealItem,
@@ -42,6 +43,7 @@ import { cancelRoot, changeRoot, choosingFolder, rootAsk, rootPath, switchRoot, 
 import { Origin, part } from "./self";
 import { os } from "./system";
 import { openSettings, prefs } from "./prefs";
+import { hasUpdate } from "./update";
 import { closeLibrary, library, notify, openLibrary, PREFS, UNDO } from "./ui";
 
 export const PANEL = { w: 360, h: 480 };
@@ -246,31 +248,10 @@ function Settings() {
         <Label size={T.caption} color={C.meta} flex>
           {`开始标注 ${keymap.label(prefs().start)} · 撤销 ${keymap.label(UNDO)}`}
         </Label>
-        <ToolButton id="openSettings" name="gear" label={`设置 ${keymap.label(PREFS)}`} tip action={openSettings} size={Z.iconSm + SP.s8} color={C.meta} />
+        <ToolButton id="openSettings" name="gear" label={`设置 ${keymap.label(PREFS)}`} tip action={openSettings} size={Z.iconSm + SP.s8} color={C.meta}>
+          {hasUpdate() ? <Dot id="openSettings-dot" corner /> : null}
+        </ToolButton>
       </View>
-    </View>
-  );
-}
-
-// 粘贴进来的图：小缩略图，右上角一个 × 去掉
-const pasted = (item: Item) => item.shots.filter((s) => /-paste(-\d+)?\.png$/.test(s));
-function Thumbs(p: { path: string; item: Item }) {
-  const ref = part("Thumbs", "粘贴的图");
-  return (
-    <View ref={ref} style={{ flexDirection: "row", gap: 6, paddingTop: 2 }}>
-      {pasted(p.item).map((shot) => (
-        <View testID={"shot-" + shot} style={{ width: 56, height: 38 }}>
-          <Image src={"file://" + p.path + "/" + shot} style={{ width: 56, height: 38, borderRadius: R.xs, borderWidth: 1, borderColor: C.line, backgroundColor: C.band }} />
-          <View
-            testID={"unshot-" + shot}
-            onPress={() => removeShot(p.path, p.item, shot)}
-            style={{ position: "absolute", right: -5, top: -5, width: Z.badge, height: Z.badge, borderRadius: R.pill, backgroundColor: C.paper, borderWidth: 1, borderColor: C.lineStrong, alignItems: "center", justifyContent: "center", cursor: "pointer" }}
-            hoverStyle={{ borderColor: C.mark }}
-          >
-            <Text style={{ fontFamily: F.ui, color: C.sub, fontSize: T.meta - 1, lineHeight: T.caption }}>×</Text>
-          </View>
-        </View>
-      ))}
     </View>
   );
 }
@@ -307,6 +288,8 @@ function BeforeAfter(p: { path: string; item: Item; after: After }) {
   );
 }
 
+// 正在改的那条的输入框：同一时刻只有一条在改。粘贴图片在后台，回来时行可能已重建，按这里找当下的输入框
+let sayInput: InputRef | undefined;
 function ItemRow(p: { path: string; item: Item; reveal?: (y: number) => void }) {
   const ref = part("ItemRow", "批注行");
   const n = p.item.n;
@@ -330,16 +313,26 @@ function ItemRow(p: { path: string; item: Item; reveal?: (y: number) => void }) 
       <View style={{ flex: 1, gap: 4 }}>
         {editingThis() ? (
           <Input
+            ref={(r) => (sayInput = r)}
             testID={"say-" + n}
             autoFocus
             value={draftText()}
-            onChange={(e) => draftText.set(e.value)}
+            onChange={(e) => {
+              // 「[图片 #k]」是一整块（同就地输入框）
+              const kept = keepAtomic(draftText(), e.value);
+              draftText.set(kept.value);
+              if (kept.caret !== undefined) queueMicrotask(() => sayInput?.setSelection(kept.caret!));
+            }}
             onSubmit={commit}
-            onBlur={commit}
+            onBlur={() => !viewing() && commit()}
             onPaste={(e) => {
-              // 粘贴图片：存进 shots/ 并挂到这条；文字照常插入
+              // 粘贴图片：存进 shots/ 并挂到这条，光标处插入「[图片 #k]」；文字照常插入
               if (e.files.some((f) => f.type.startsWith("image/")))
-                void attachPaste(p.path, n).then((ok) => ok && notify("已附上图片"));
+                void attachPaste(p.path, n).then((shot) => {
+                  if (!shot) return;
+                  sayInput?.insertText(tokenOf(imageNo(shot)));
+                  notify("已附上图片");
+                });
             }}
             style={{ fontFamily: F.ui, fontSize: T.sm, color: C.ink, height: 26, caretColor: C.mark, borderBottomWidth: 1, borderColor: C.mark }}
           />
@@ -360,7 +353,16 @@ function ItemRow(p: { path: string; item: Item; reveal?: (y: number) => void }) 
         <Label size={T.caption} color={C.meta}>
           {describe(p.item)}
         </Label>
-        {pasted(p.item).length ? <Thumbs path={p.path} item={p.item} /> : null}
+        {pastedOf(p.item.shots).length || hasUndo(p.path, n) ? (
+          <Attachments
+            path={p.path}
+            n={n}
+            shots={p.item.shots}
+            host="window"
+            from="library"
+            text={editingThis() ? { get: draftText, set: (v) => draftText.set(v) } : undefined}
+          />
+        ) : null}
         {p.item.after ? <BeforeAfter path={p.path} item={p.item} after={p.item.after} /> : null}
       </View>
       {armed() === n ? (
@@ -518,8 +520,8 @@ export function LibraryWindow() {
       }}
       closeOnBlur={false}
       onFocusChange={(e) => {
-        // 失焦即收起；拾取中拾取层拿走焦点时不收，面板留着供批注；选文件夹的窗口开着时也不收，选完回来接着问
-        if (!e.focused && !picking() && !choosingFolder()) closeLibrary();
+        // 失焦即收起；拾取中拾取层拿走焦点时不收，面板留着供批注；选文件夹的窗口、看大图开着时也不收，回来接着用
+        if (!e.focused && !picking() && !choosingFolder() && !viewing()) closeLibrary();
       }}
       closeOnEscape={false}
       defaultPosition={{ x: at.x - SHADE, y: at.y - SHADE }}

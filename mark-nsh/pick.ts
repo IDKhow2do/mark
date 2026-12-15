@@ -1,13 +1,13 @@
 /**
  * [INPUT]: 依赖 self 的 selfAt（Mark 自己的部件链）、system 的 osAsync()（悬停读屏、选区、识字，全在后台线程）
  *           与 os()（权限、指针）、scene 的现场冻结（catchScene / readScene / keepScene / dropScene）、
- *           projects 的 record / attachPaste / editSay / undoLast、prompt 的 placeOf、
- *           geometry 的矩形工具、textsel 的选字规则、ui 的提示、面板与审阅下拉开关，NSH signal。
+ *           projects 的 record / attachPaste / editSay / undoLast、prompt 的 placeOf 与 roleName、
+ *           geometry 的矩形工具、textsel 的选字规则、ui 的提示、面板与审阅下拉开关与「换粒度」提示看过，design 的时长，NSH signal。
  * [OUTPUT]: 提供 Draft、picking、textOn（文字开关）、access（有没有辅助功能授权）、hovered、box、draft、say、nudge（空回车的提醒）、pins、reading、
  *           adding（按着 ⇧：往开着的这一条里加元素）、groupable，
  *           whisper（框旁的一句话：正在识别、没读到字）、textLines（预读的屏上文字）、selecting（拖动中选中的字与每行高亮），
- *           以及 start、stop、toggleText、undo、hover、step、chosen、down、drag、up、save、needsWords、pasteShot、readArea、asArea、targetAt，
- *           和热区的纯规则 stickiness（不换、立刻换、停够再换）。
+ *           以及 start、stop、toggleText、undo、hover、step（外框相同的几级一次跳过）、crumb / showsCrumb（换粒度后小签上露层级）、chosen、down、drag、up、save、needsWords、pasteShot、readArea、asArea、targetAt，
+ *           和纯规则 stickiness（热区：不换、立刻换、停够再换）、usefulLevels / nextLevel（外框相同的几级算一级）、crumbOf（外一圈 › 这一圈 › 里一圈）。
  * [POS]: 拾取状态机。没有工具下拉，一套手势：单击选元素（↑↓ 或滚轮换粒度）、拖动框区域、⌥ 单击记位置、
  *        ⇧ 单击把元素加进开着的这一条（再点去掉）、⌘ 拖动从元素拉箭头到松手处（挪到这里，不写字也能记）；
  *        文字开关开着时拖动改为框文字（只有它与框区域冲突）：打开、悬停与按下时在后台预读指针下那扇窗口的字（每行带逐字分界，
@@ -28,12 +28,12 @@ import { bound, center, contains, grow, intersects, MOVE, same, union } from "./
 import { partLetter } from "./overview";
 import type { Element, Item, MoveTo, Point, Rect, Target, TextLine, TextRead } from "./os";
 import { attachPaste, editSay, record, undoLast } from "./projects";
-import { placeOf } from "./prompt";
+import { placeOf, roleName } from "./prompt";
 import { catchScene, dropScene, keepScene, readElement, readScene, type Scene } from "./scene";
 import { selfAt } from "./self";
 import { os, osAsync } from "./system";
 import { readingOrder, selectText, type Selection } from "./textsel";
-import { closeLibrary, closeReview, notify } from "./ui";
+import { closeLibrary, closeReview, notify, stepTipSeen } from "./ui";
 
 export type Draft = {
   kind: Exclude<Item["kind"], "image">;
@@ -45,7 +45,7 @@ export type Draft = {
   marks?: Rect[]; // 框文字：每行一段的高亮（选中的那些字），rect 是它们的外框
   scene?: Scene; // 选中那一刻冻结的现场（截图，区域另有框里的字与元素）；文字没有
   saved?: { path: string; n: number }; // 已经记下（粘贴图片时提前记）：回车只改说明
-  pasted?: number; // 已附上的粘贴图片张数：输入框上标出来
+  images?: string[]; // 已附上的粘贴图片（shots/ 下的文件名）：输入框里一排缩略图
   targets?: Target[]; // ⇧ 单击合成一条的几个元素（两个以上）：rect 是它们的外框，target 是第一个
   moveTo?: MoveTo; // ⌘ 拖动：把这个元素挪到哪里
 };
@@ -287,14 +287,45 @@ function show(target: Target, p: Point) {
   }, M.dwell);
   waiting = { next, timer };
 }
-// +1 变粗（往窗口方向），-1 变细
+// ---- 粒度：外框相同的几级算一级 ----
+// 按钮与它里面一样大的文字、窗口与铺满它的内容区，换过去高亮不动，按 ↑↓ 像没反应。
+// 有用的粒度是每一段外框相同的几级里最外层的那个（元素名更像人说的「按钮」「窗口」），由里到外排。
+export function usefulLevels(chain: readonly Element[]): number[] {
+  return chain.flatMap((e, i) => (chain[i + 1] && same(chain[i + 1]!.frame, e.frame) ? [] : [i]));
+}
+// 从 level 往外（+1）或往里（-1）换到外框不同的下一级；没有就 null
+export function nextLevel(chain: readonly Element[], level: number, delta: 1 | -1): number | null {
+  const here = chain[level]!.frame;
+  const levels = usefulLevels(chain).filter((l) => (delta > 0 ? l > level : l < level) && !same(chain[l]!.frame, here));
+  return (delta > 0 ? levels[0] : levels.at(-1)) ?? null;
+}
+// 换粒度后小签上的层级：外一圈、这一圈、里一圈（至多三级，没有的不写），只写角色名
+export function crumbOf(chain: readonly Element[], level: number) {
+  const levels = usefulLevels(chain);
+  const at = levels.findIndex((l) => l >= level);
+  const name = (i: number) => (levels[i] === undefined ? null : roleName(chain[levels[i]!]!.role));
+  return { outer: name(at + 1), here: roleName(chain[level]!.role), inner: name(at - 1) };
+}
+// 换粒度后小签上露出层级，M.crumb 后淡回元素名。记的是那一刻指针下最深的元素，指针换到别的元素就不再露
+export const crumb = signal<Element | null>(null);
+export const showsCrumb = (t: Target) => {
+  const c = crumb();
+  return !!c && !!t.chain[0] && sameElement(c, t.chain[0]);
+};
+let crumbTimer: number | undefined;
+
+// +1 变粗（往窗口方向），-1 变细；外框相同的几级一次跳过
 export function step(delta: 1 | -1) {
   const h = hovered();
   if (!h || (draft() && !hovering())) return;
-  const level = Math.max(0, Math.min(h.level + delta, h.target.chain.length - 1));
-  if (level === h.level) return;
+  const level = nextLevel(h.target.chain, h.level, delta);
+  if (level === null) return;
   unwait();
   hovered.set({ ...h, level });
+  stepTipSeen();
+  crumb.set(h.target.chain[0] ?? null);
+  clearTimeout(crumbTimer);
+  crumbTimer = setTimeout(() => crumb.set(null), M.crumb);
 }
 export const chosen = () => {
   const h = hovered();
@@ -596,16 +627,18 @@ export function save() {
   draft.set(null);
   say.set("");
 }
-// 在输入框里粘贴图片：这条现在就记下，图存成 shots/NNN-paste.png，输入框留着接着写
-export async function pasteShot() {
+// 在输入框里粘贴图片：这条现在就记下（已记下的接着附），图存成 shots/NNN-paste[-k].png，输入框留着接着写。
+// 返回存成的文件名（输入框据此在光标处插入「[图片 #k]」）；剪贴板里没有图片时为 null
+export async function pasteShot(): Promise<string | null> {
   const d = draft();
-  if (!d) return;
-  const saved = commit(d);
-  if (!saved) return;
-  if (draft() === d) draft.set({ ...d, saved });
-  const ok = await attachPaste(saved.path, saved.n);
+  if (!d) return null;
+  const saved = d.saved ?? commit(d);
+  if (!saved) return null;
+  if (draft() === d && !d.saved) draft.set({ ...d, saved });
+  const shot = await attachPaste(saved.path, saved.n);
   const now = draft();
-  if (ok && now?.saved?.n === saved.n && now.saved.path === saved.path) draft.set({ ...now, pasted: (now.pasted ?? 0) + 1 });
-  notify(ok ? `第 ${saved.n} 条已记下，图片附上了` : "剪贴板里没有图片");
+  if (shot && now?.saved?.n === saved.n && now.saved.path === saved.path) draft.set({ ...now, images: [...(now.images ?? []), shot] });
+  notify(shot ? `第 ${saved.n} 条已记下，图片附上了` : "剪贴板里没有图片");
+  return shot;
 }
 

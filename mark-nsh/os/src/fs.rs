@@ -364,6 +364,60 @@ pub fn valid_name(name: &str) -> Result<String> {
     Ok(name.to_owned())
 }
 
+/// 删掉项目 shots/ 里一张已经没有批注引用的图（界面去掉粘贴的图、撤销的时限过了之后）。
+/// 只认 shots/ 下的 PNG；还有批注引用它就不删。文件已经不在算删成。
+pub fn delete_shot(project: &str, shot: &str) -> Result<()> {
+    let dir = project_dir(project)?;
+    let rel = relative_inside(shot)?;
+    let ok = rel.parent() == Some(Path::new("shots")) && rel.extension().is_some_and(|e| e.eq_ignore_ascii_case("png"));
+    if !ok {
+        return Err(Error::new(format!("只能删 shots/ 里的 PNG：{shot}")));
+    }
+    let _guard = lock();
+    let (items, _) = scan(&dir);
+    if let Some(item) = items.iter().find(|i| i.shots.iter().any(|s| Path::new(s) == rel)) {
+        return Err(Error::new(format!("第 {} 条还在用这张图：{shot}", item.n)));
+    }
+    let path = dir.join(&rel);
+    match fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(Error::io("无法删除图片", &path, e)),
+    }
+}
+
+/// 粘贴图的编号：NNN-paste.png 是 #1，NNN-paste-k.png 是 #k。别的图为 None。
+pub fn pasted_number(shot: &str) -> Option<u32> {
+    let name = Path::new(shot).file_stem()?.to_str()?;
+    let (_, rest) = name.split_once("-paste")?;
+    if rest.is_empty() { Some(1) } else { rest.strip_prefix('-')?.parse().ok() }
+}
+
+/// 说明里的 [图片 #k] 写成指向那张粘贴图的链接；这条没有那张图时原样留着。
+fn link_images(item: &Item, line: &str) -> String {
+    let mut out = String::new();
+    let mut rest = line;
+    while let Some(at) = rest.find("[图片 #") {
+        out.push_str(&rest[..at]);
+        let tail = &rest[at..];
+        let close = tail.find(']');
+        let k = close.and_then(|c| tail["[图片 #".len()..c].parse::<u32>().ok());
+        let shot = k.and_then(|k| item.shots.iter().find(|s| pasted_number(s) == Some(k)));
+        match (close, shot) {
+            (Some(c), Some(shot)) => {
+                let _ = write!(out, "{}(<{}>)", &tail[..=c], shot.replace('\\', "/"));
+                rest = &tail[c + 1..];
+            }
+            _ => {
+                out.push('[');
+                rest = &tail[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 /// 项目路径必须是已存在的目录。
 fn project_dir(path: &str) -> Result<PathBuf> {
     let dir = PathBuf::from(path);
@@ -619,7 +673,7 @@ pub fn render_markdown(name: &str, items: &[Item], broken: &[String], source: Op
             let _ = writeln!(md, "> （没有写说明）\n");
         } else {
             for line in item.say.trim().lines() {
-                let _ = writeln!(md, "> {line}");
+                let _ = writeln!(md, "> {}", link_images(item, line));
             }
             md.push('\n');
         }
@@ -1329,6 +1383,43 @@ mod tests {
         assert!(save_item(&p, lost).is_err());
         // 旧文件里的 target 照常读回
         assert!(items(&p).unwrap()[0].target.is_none());
+    }
+
+    #[test]
+    fn pasted_images_are_numbered_and_linked_from_the_note() {
+        assert_eq!(pasted_number("shots/001-paste.png"), Some(1));
+        assert_eq!(pasted_number("shots/012-paste-3.png"), Some(3));
+        assert_eq!(pasted_number("shots/001-crop.png"), None);
+        let t = Temp::new("links");
+        let p = t.folders().create_project("p").unwrap().path;
+        let mut d = draft("按钮换成 [图片 #2] 的样子，别像 [图片 #9]");
+        d.shots = vec!["shots/001-paste.png".into(), "shots/001-paste-2.png".into()];
+        save_item(&p, d).unwrap();
+        let md = fs::read_to_string(Path::new(&p).join("mark.md")).unwrap();
+        // 有那张图的写成链接，没有的原样留着
+        assert!(md.contains("> 按钮换成 [图片 #2](<shots/001-paste-2.png>) 的样子，别像 [图片 #9]\n"), "{md}");
+    }
+
+    #[test]
+    fn delete_shot_only_removes_unreferenced_pngs_in_shots() {
+        let t = Temp::new("unshot");
+        let p = t.folders().create_project("p").unwrap().path;
+        let shots = Path::new(&p).join("shots");
+        fs::create_dir_all(&shots).unwrap();
+        fs::write(shots.join("001-paste.png"), b"png").unwrap();
+        fs::write(shots.join("001-paste-2.png"), b"png").unwrap();
+        let mut d = draft("一");
+        d.shots = vec!["shots/001-paste.png".into()];
+        save_item(&p, d).unwrap();
+        // 还有批注引用、跳出 shots/、不是 PNG：都不删
+        assert!(delete_shot(&p, "shots/001-paste.png").is_err());
+        assert!(delete_shot(&p, "shots/../items/001.json").is_err());
+        assert!(delete_shot(&p, "items/001.json").is_err());
+        assert!(shots.join("001-paste.png").exists());
+        // 没人引用的删掉；已经不在也算删成
+        delete_shot(&p, "shots/001-paste-2.png").unwrap();
+        assert!(!shots.join("001-paste-2.png").exists());
+        delete_shot(&p, "shots/001-paste-2.png").unwrap();
     }
 
     #[test]

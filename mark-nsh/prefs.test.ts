@@ -2,7 +2,7 @@
  * [INPUT]: 依赖 nsh/test、prefs 的快捷键写法与冲突规则、录制与读写设置，NSH Storage、platform。
  * [OUTPUT]: 验证设置的规则：按键事件按物理键位写成快捷键（只按修饰键时不算），规范写法让 ⌘ 与 mod 是同一个；
  *           单按一个键、只带 ⇧、与 Mark 自己的键或系统常用键（截屏、聚焦搜索、拷贝……）相同都不收并写原因；录制收下合法的、Esc 作废；
- *           读设置时认不得或冲突的项回到默认；听写语言选中的排前面。
+ *           读设置时认不得或冲突的项回到默认；截图快捷键默认 ⌥⌘A，与开始标注互不相同；听写语言选中的排前面。
  * [POS]: 设置的单测。设置窗口的端到端在 settings.test.tsx。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
@@ -86,6 +86,26 @@ test("读设置：认不得或冲突的项回到默认，其余照旧", async ()
   await loadPrefs();
   expect(prefs()).toEqual(DEFAULTS);
   await Storage.removeItem("mark.settings");
+});
+
+test("截图快捷键：默认 ⌥⌘A；与开始标注互不相同，各自读写", async () => {
+  await Storage.removeItem("mark.settings");
+  await loadPrefs();
+  expect(prefs().shot).toBe("mod+alt+a");
+  expect(conflictOf("mod+alt+m", "shot")).toBe("已是 Mark 的「开始标注」");
+  expect(conflictOf("mod+alt+a", "start")).toBe("已是 Mark 的「截图」");
+  if (mac) expect(conflictOf("mod+shift+5", "shot")).toBe("与系统的「截屏」冲突");
+  recordInto("shot");
+  takeStroke("mod+alt+s");
+  expect(prefs().shot).toBe("alt+mod+s");
+  expect(prefs().start).toBe(DEFAULTS.start);
+  // 存下的截图键与开始标注撞了：截图回到默认
+  await Storage.setItem("mark.settings", JSON.stringify({ start: "mod+alt+k", shot: "mod+alt+k" }));
+  await loadPrefs();
+  expect(prefs().start).toBe("mod+alt+k");
+  expect(prefs().shot).toBe(DEFAULTS.shot);
+  await Storage.removeItem("mark.settings");
+  await loadPrefs();
 });
 
 test("听写语言：选中的排前面，另一个兜底", () => {

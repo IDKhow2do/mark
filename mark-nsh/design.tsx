@@ -1,10 +1,10 @@
 /**
  * [INPUT]: 依赖 ../design/tokens.json 的通用设计变量、NSH 的 Image / Text / View / createMotion / effect / platform / reduceMotion，
  *           icons/ 下的 Lucide 线性图标。
- * [OUTPUT]: 提供变量：C（颜色）、F（字族）、T（字号）、R（圆角）、S（阴影）、SP（间距）、Z（控件尺寸）、M（时长与比例，含拾取高亮的 dwell 与 slop、按住说话的 talkHold）、
- *           SPRING（四种弹簧，hover 给拾取高亮）、STATE（交互状态：静止、悬停、按下、开、强开、焦点、禁用）、alpha、VEIL；
+ * [OUTPUT]: 提供变量：C（颜色）、F（字族）、T（字号）、R（圆角）、S（阴影）、SP（间距）、Z（控件尺寸）、M（时长与比例，含拾取高亮的 dwell 与 slop、换粒度后层级的 crumb、按住说话的 talkHold）、
+ *           SPRING（四种弹簧，hover 给拾取高亮）、STATE（交互状态：静止、悬停、按下、开、强开、焦点、禁用）、alpha、VEIL、SCRIM（看大图的压暗层）、INK（截图标注的颜色、粗细与压暗）；
  *           材质：paper（纸面）、glass（玻璃珠，只给把手）、material；动效：ease、springy、layoutSpring、enter；
- *           组件：Icon、ToolButton、Toggle、Switch（滑块开关）、Segment（几选一的分段）、Keycap（键帽：快捷键的显示与录制框）、Group、Separator、Tip、Notice（提醒条）、Badge（一行等宽数字，超过 99 写 99+，字多了横向变长；badgeText / badgeWidth）、CountBadge、Button、Label。
+ *           组件：Icon、ToolButton、Toggle、Switch（滑块开关）、Segment（几选一的分段）、Keycap（键帽：快捷键的显示与录制框）、Group、Separator、Tip、Notice（提醒条）、Badge（一行等宽数字，超过 99 写 99+，字多了横向变长；badgeText / badgeWidth）、CountBadge、Button、Label、Dot（提醒小点：有新版本）。
  * [POS]: Mark 唯一的视觉入口。数值全部取自设计变量；朱红 action-mark 只给批注标记。
  *        其他文件只用这里的变量与组件，不写颜色、时长、阴影（probes/mark-tokens.mjs 守着）。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -33,9 +33,22 @@ import element from "./icons/square-dashed-mouse-pointer.svg";
 import trash from "./icons/trash-2.svg";
 import text from "./icons/type.svg";
 import undo from "./icons/undo-2.svg";
+import crop from "./icons/crop.svg";
+import square from "./icons/square.svg";
+import arrow from "./icons/arrow-up-right.svg";
+import penLine from "./icons/pen-line.svg";
+import marker from "./icons/highlighter.svg";
+import numbered from "./icons/list-ordered.svg";
+import mosaic from "./icons/grid-3x3.svg";
+import redo from "./icons/redo-2.svg";
+import pinIcon from "./icons/pin.svg";
+import download from "./icons/download.svg";
+import folderInput from "./icons/folder-input.svg";
+import close from "./icons/x.svg";
 
 const glyphs = {
   check, chevronDown, back, next, copy, folder, folderOpen, folderPlus, history, image, mic, point, pen, rename, plus, area, send, element, trash, text, undo, gear,
+  crop, square, arrow, penLine, marker, numbered, mosaic, redo, pin: pinIcon, download, folderInput, close,
 };
 export type Glyph = keyof typeof glyphs;
 
@@ -76,6 +89,22 @@ export const C = {
 };
 // 选取时整屏极淡的一层：既提示「正在选」，也让透明窗口接得住点击
 export const VEIL = alpha(C.strong, 0.035);
+// 看大图时盖在后面的一层：压暗到看得清图，又看得出底下是什么
+export const SCRIM = alpha(C.strong, 0.62);
+// 截图标注：六种颜色取自设计变量（朱红、黄、绿、蓝、墨、白），粗细三档（线宽、文字字号、编号圆半径，pt），
+// 荧光笔是线宽的几倍、多透；选区外压暗；选区边框与把手
+export const INK = {
+  colors: [C.mark, v("tone", "tone-warning-dot"), v("tone", "tone-success-dot"), v("tone", "tone-info-dot"), C.strong, C.inverse],
+  widths: [2, 4, 7],
+  text: [14, 18, 26],
+  badge: [10, 13, 17],
+  marker: 4,
+  markerAlpha: 0.4,
+  dim: alpha(C.strong, 0.45),
+  // 截图层的接点击层：透明窗口里全透明的地方接不住点击（冻结的画面到之前、选区里），几乎看不出
+  catch: alpha(C.strong, 0.01),
+  handle: 8,
+};
 
 // 字族：界面统一等宽（设计变量），Windows 补上自带的等宽与中文字体
 const winFallback = platform.os === "windows" ? ', "Cascadia Mono", Consolas, "Microsoft YaHei UI"' : "";
@@ -115,7 +144,7 @@ export const SP = {
   s20: px(v("space", "space-20")),
 };
 // 控件尺寸：把手的按钮与图标都从这里取
-export const Z = { control: 30, controlSm: 24, icon: 17, iconSm: 14, badge: 16, tip: 24 };
+export const Z = { control: 30, controlSm: 24, icon: 17, iconSm: 14, badge: 16, tip: 24, thumb: 56, dot: 6 };
 
 export const M = {
   instant: ms(v("motion", "duration-instant")),
@@ -127,6 +156,7 @@ export const M = {
   land: ms(v("motion", "duration-land")),
   toast: ms(v("motion", "duration-toast")),
   dwell: ms(v("motion", "duration-hover-dwell")), // 拾取高亮换元素前要停留的时长
+  crumb: ms(v("motion", "duration-crumb")), // 换粒度后小签上的层级停留多久
   slop: px(v("motion", "state-hover-slop")), // 拾取高亮的热区外扩，也是「进得够深」的距离
   talkHold: ms(v("motion", "duration-talk-hold")), // 按住说话：⌃ 单独按住这么久才开始听
   magnet: px(v("motion", "state-dock-magnet")), // 把手的磁吸距离：离桌面外沿不到它就被吸过去
@@ -295,6 +325,23 @@ export function ToolButton(p: ToolButtonProps) {
     </View>
   );
 }
+// 提醒小点：有新东西（比如有新版本）时挂在齿轮右上角或小标题旁。朱红，不接指针
+export function Dot(p: { id?: string; corner?: boolean }) {
+  return (
+    <View
+      testID={p.id}
+      style={{
+        ...(p.corner ? { position: "absolute" as const, top: SP.s2, right: SP.s2 } : {}),
+        width: Z.dot,
+        height: Z.dot,
+        borderRadius: Z.dot / 2,
+        backgroundColor: C.mark,
+        pointerEvents: "none",
+      }}
+    />
+  );
+}
+
 // 开关：开 / 关两态的工具按钮，读屏器读作开关
 export const Toggle = (p: Omit<ToolButtonProps, "role" | "strong">) => <ToolButton {...p} role="switch" />;
 

@@ -1,11 +1,11 @@
 /**
- * [INPUT]: 依赖 dock 的落点、展开朝向与按压、pick 的开始 / 退出 / 文字开关 / 撤销、projects 的当前项目、新建、复制与件数跳动、
- *           ui 的面板与审阅下拉开关、prefs 的开始标注快捷键（提示里写它）、self 的部件登记、geometry 的把手排布，design 的玻璃珠、状态按钮、提示与件数角标，
+ * [INPUT]: 依赖 dock 的落点、展开朝向与按压、pick 的开始 / 退出 / 文字开关 / 撤销、snip 的开始截图、projects 的当前项目、新建、复制与件数跳动、
+ *           ui 的面板与审阅下拉开关、prefs 的开始标注与截图快捷键（提示里写它）、self 的部件登记、geometry 的把手排布，design 的玻璃珠、状态按钮、提示与件数角标，
  *           NSH 的 Window、keymap、effect、signal、createMotion、LayoutAnimation。
  * [OUTPUT]: 提供 HandleWindow（常驻的把手窗口）、HandleBody（把手与按压换算，预览直接铺用）、Pill（把手本身，
  *           Stage 拿它画拖动影子，open 时是展开的样子，width 给收起途中的宽度，side 指定朝向，hop 时换朝向跳一下）、Morph（被边缘吸住时从胶囊变成细条的影子）、Tab（贴边细条，角上时贴墙的角不圆）、expanded（是否展开），holdHandle / collapseSoon（审阅下拉借用的停留计时）。
  * [POS]: Mark 唯一常驻屏幕的东西：一颗可拖的玻璃珠。收起时只有抓手与朱红的「标注」（角上是件数）；
- *        悬停朝有空的一侧弹开：标注、文字 | 交出去、新建组、历史、撤销、审阅箭头。指针离开稍等再收起；
+ *        悬停朝有空的一侧弹开：标注、文字、截图 | 交出去、新建组、历史、撤销、审阅箭头。指针离开稍等再收起；
  *        审阅下拉开着时，指针在把手与下拉之间来回不收，两处都离开才一起收。没有系统菜单，提示是自绘的。
  *        拖到屏幕边缘收成细条，点细条或把它拖出来即复原。展开时直接拖走，影子按 spring-soft 收起；拖完落定时指针还在把手上
  *        不立刻展开：离开再回来，或在把手上挪过 MOVE 再停够 linger 才展开（窗口挪到指针下时系统补的离开、移动不算）。拾取中只有按钮接指针，抓手与空白透给拾取层，把手自己也能被批注。
@@ -37,6 +37,7 @@ import { picking, start, stop, textOn, toggleText, undo } from "./pick";
 import { copyPrompt, createProject, currentProject, lastMade, savedTick } from "./projects";
 import { Origin, part } from "./self";
 import { prefs } from "./prefs";
+import { startSnip } from "./snip";
 import { closeLibrary, closeReview, library, notify, openLibrary, openReview, review, reviewEdit, UNDO } from "./ui";
 
 
@@ -62,7 +63,7 @@ export const collapseSoon = () => {
 export const holdHandle = () => clearTimeout(linger);
 
 // ---- 提示：指针在按钮上停 tip 这么久才出，离开或按下即收 ----
-type TipKey = "mark" | "text" | "handoff" | "newGroup" | "history" | "undo" | "review";
+type TipKey = "mark" | "text" | "snip" | "handoff" | "newGroup" | "history" | "undo" | "review";
 const tip = signal<TipKey | null>(null);
 let tipTimer: number | undefined;
 const hint = (key: TipKey) => (inside: boolean) => {
@@ -71,7 +72,7 @@ const hint = (key: TipKey) => (inside: boolean) => {
   else if (tip() === key) tip.set(null);
 };
 // 按钮在排布里的位置：SLOT 是各按钮中心离抓手那一端的距离
-const ORDER: TipKey[] = ["mark", "text", "handoff", "newGroup", "history", "undo", "review"];
+const ORDER: TipKey[] = ["mark", "text", "snip", "handoff", "newGroup", "history", "undo", "review"];
 const slotOf = (key: TipKey) => SLOT[ORDER.indexOf(key)]!;
 function tipText(key: TipKey): { label: string; keys?: string } {
   const project = currentProject();
@@ -80,6 +81,8 @@ function tipText(key: TipKey): { label: string; keys?: string } {
       return picking() ? { label: "退出标注", keys: "Esc" } : { label: "标注", keys: keymap.label(prefs().start) };
     case "text":
       return { label: textOn() ? "文字 · 开：拖动框文字" : "文字：拖动改为框文字" };
+    case "snip":
+      return { label: "截图 · 标注、复制、钉在屏上", keys: keymap.label(prefs().shot) };
     case "handoff":
       return project?.items ? { label: `交出去 · 复制 ${project.items} 条的提示词` } : { label: "交出去 · 还没有批注" };
     case "newGroup":
@@ -174,6 +177,7 @@ export function Pill(p: { ghost?: boolean; open?: boolean; width?: number; from?
   const ref = part("Pill", "把手");
   const markRef = part("Pill.mark", "标注按钮");
   const textRef = part("Pill.text", "文字开关");
+  const snipRef = part("Pill.snip", "截图按钮");
   const handoffRef = part("Pill.handoff", "交出去");
   const newRef = part("Pill.newGroup", "新建组");
   const historyRef = part("Pill.history", "历史");
@@ -261,6 +265,9 @@ export function Pill(p: { ghost?: boolean; open?: boolean; width?: number; from?
               onHover={hint("text")}
               action={tap(toggleText)}
             />
+          ) : null}
+          {open() ? (
+            <ToolButton id="snip" nodeRef={snipRef} name="crop" label="截图" round onHover={hint("snip")} action={tap(() => void startSnip())} />
           ) : null}
         </Group>
         {open() ? <Separator vertical length={18} /> : null}

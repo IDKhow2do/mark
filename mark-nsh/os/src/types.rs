@@ -1,5 +1,5 @@
 // [INPUT]: 依赖 serde 的序列化；开启 nsh 特性时依赖 nsh-core 的 JsObject / PropEnum 派生。
-// [OUTPUT]: 提供 Point、Rect、Element、App、Window、Display、Target、Shot、Size、CaptureOptions、Keep、Kept、Overview、OverviewMark、OverviewRef、MoveTo、TextRead、TextSource、Line、Permissions、
+// [OUTPUT]: 提供 Point、Rect、Element、App、Window、Display、Target、Shot、Size、Snap（截图截下的一整块屏）、CaptureOptions、Keep、Kept、Overview、OverviewMark、OverviewRef、MoveTo、TextRead、TextSource、Line、Permissions、
 //           PushKey、Heard、PermissionKind、Project、Item、ItemKind、Draft、RootMove、Moved / Left（换根目录时搬组的结果），与 os.ts 的同名类型一一对应；is_host_name 与 App::named（通用宿主改用认得的名字）。
 // [POS]: 在 mark-os 中定义跨平台数据形状。fs、mac、win 与 lib 都只用这里的类型。
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -198,6 +198,18 @@ pub struct Left {
 pub struct Shot {
     pub path: String,
     pub pixels: Size,
+}
+
+/// 截图时截下的一整块屏：它覆盖的全局范围（pt）、每 pt 几个像素、原分辨率的图与缩小的打码底图（都是绝对路径的 PNG），打码底图每 pt 几个像素。
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(JsObject))]
+#[serde(rename_all = "camelCase")]
+pub struct Snap {
+    pub frame: Rect,
+    pub scale: f64,
+    pub image: String,
+    pub blur: String,
+    pub blur_scale: f64,
 }
 
 /// capture 的选项。includeSelf：截图里保留 Mark 自己的窗口（标注 Mark 本身时用），默认 false。

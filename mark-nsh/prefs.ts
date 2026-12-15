@@ -1,13 +1,13 @@
 /**
  * [INPUT]: 依赖 NSH 的 signal、Storage、keymap（快捷键的写法与显示）、platform，nsh/desktop 的 Application（开机启动）、GlobalShortcut、Window，
  *           os.ts 的 TalkKey 类型，ui 的固定快捷键 UNDO / PREFS。
- * [OUTPUT]: 提供 Prefs / DEFAULTS / prefs（设置：开始标注的快捷键、按住说话的键、听写语言）、loadPrefs / savePrefs / resetPref，
+ * [OUTPUT]: 提供 Prefs / DEFAULTS / prefs（设置：开始标注与截图的快捷键、按住说话的键、听写语言、更新渠道 Channel）、loadPrefs / savePrefs / resetPref，
  *           settings / openSettings / closeSettings（设置窗口开关），recording / recordInto / takeStroke / cancelRecording / recordError（录快捷键），
  *           strokeOf（按键事件 → 快捷键写法）、canonical（比较用的规范写法）、conflictOf（与 Mark 自己的键、系统常用键冲突时给一句话），
- *           talkLabel / TALK_WHY（按住说话的键名与为什么只有 ⌃ 与 fn）、langsOf（听写语言按偏好排）、armStart（按设置注册系统级的开始标注，改了即换）、
+ *           talkLabel / TALK_WHY（按住说话的键名与为什么只有 ⌃ 与 fn）、langsOf（听写语言按偏好排）、armShortcut（按设置注册系统级的开始标注或截图，改了即换）与 taken（被占用时的一句话）、
  *           loginItem / useLoginItem（开机启动的读写，预览换成替身）。
  * [POS]: 设置的状态与规则，不画界面（Settings.tsx 画）。持久化在 Storage "mark.settings"；根目录不在这里（root.ts 写进系统层的设置）。
- *        录快捷键时 Mark 的应用内快捷键都让给录制（Mark.tsx 的 appKey 先问 recording），系统级的开始标注暂时注销，录完再按新的注册。
+ *        录快捷键时 Mark 的应用内快捷键都让给录制（Mark.tsx 的 appKey 先问 recording），系统级的快捷键暂时注销，录完再按新的注册。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 import { keymap, platform, signal, Storage, type KeyEvent } from "nsh";
@@ -16,10 +16,13 @@ import type { TalkKey } from "./os";
 import { PREFS, UNDO } from "./ui";
 
 export type Lang = "zh-CN" | "en-US";
-export type Prefs = { start: string; talk: TalkKey; lang: Lang };
-// 截图功能上线后在这里加它的快捷键（shot），录制、冲突与注册都按名字走
-export type ShortcutName = "start";
-export const DEFAULTS: Prefs = { start: "mod+alt+m", talk: "control", lang: "zh-CN" };
+export type Channel = "stable" | "nightly"; // 更新渠道：正式版（v* 发布）、每夜版（main 上每次推送）
+export type Prefs = { start: string; shot: string; talk: TalkKey; lang: Lang; channel: Channel };
+// 系统级快捷键：开始标注与截图，录制、冲突与注册都按名字走
+export type ShortcutName = "start" | "shot";
+// 截图默认 ⌥⌘A（Windows Ctrl+Alt+A）：与开始标注 ⌥⌘M 同一组修饰键，好记；A 是国内截图工具的老习惯（QQ、微信在 Windows 上就是 Ctrl+Alt+A）；
+// 不碰系统截屏的 ⇧⌘3/4/5，也不撞微信在 Mac 上的 ⌃⌘A
+export const DEFAULTS: Prefs = { start: "mod+alt+m", shot: "mod+alt+a", talk: "control", lang: "zh-CN", channel: "stable" };
 const KEY = "mark.settings";
 const mac = platform.os === "macos";
 
@@ -29,8 +32,10 @@ function valid(raw: unknown): Partial<Prefs> {
   const p = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const out: Partial<Prefs> = {};
   if (typeof p.start === "string" && p.start && !conflictOf(p.start, "start")) out.start = p.start;
+  if (typeof p.shot === "string" && p.shot && !conflictOf(p.shot, "shot") && canonical(p.shot) !== canonical(out.start ?? DEFAULTS.start)) out.shot = p.shot;
   if (p.talk === "control" || (p.talk === "fn" && mac)) out.talk = p.talk;
   if (p.lang === "zh-CN" || p.lang === "en-US") out.lang = p.lang;
+  if (p.channel === "stable" || p.channel === "nightly") out.channel = p.channel;
   return out;
 }
 
@@ -131,7 +136,7 @@ const SYSTEM_WIN: [string, string][] = [
   ["mod+tab", "切换标签页"], ["mod+space", "切换输入法"], ["shift+mod", "切换输入法"], ["alt+shift", "切换输入法"],
 ];
 // 系统级快捷键的名字与现在的写法：录一个时要避开其余几个
-const LABELS: Record<ShortcutName, string> = { start: "开始标注" };
+const LABELS: Record<ShortcutName, string> = { start: "开始标注", shot: "截图" };
 
 /** stroke 不能用时给一句为什么；能用为 null。name 为正在录的那一个（它现在的写法不算冲突）。 */
 export function conflictOf(stroke: string, name: ShortcutName): string | null {
@@ -192,17 +197,19 @@ export const LANG_LABEL: Record<Lang, string> = { "zh-CN": "中文", "en-US": "E
 export const langsOf = (lang: Lang): string[] => [lang, ...(["zh-CN", "en-US"] as Lang[]).filter((l) => l !== lang)];
 
 // ============================================================================
-//  系统级的开始标注：按设置注册；改了就换；录制中先让出来
+//  系统级快捷键（开始标注、截图）：按设置注册；改了就换；录制中先让出来
 // ============================================================================
 
-let held: string | null = null;
-export const startTaken = signal(""); // 注册失败时的一句话，设置里与提示条都用
-/** 注册 prefs().start。返回注销函数。只在正式运行（global）时调用。 */
-export function armStart(run: () => void, report: (text: string) => void) {
+// 注册失败时的一句话（按名字），设置里与提示条都用
+export const taken = signal<Partial<Record<ShortcutName, string>>>({});
+const FALLBACK: Record<ShortcutName, string> = { start: "点把手开始", shot: "点把手上的截图" };
+/** 注册 prefs()[name]。返回 sync（按设置重新注册）与 stop。只在正式运行（global）时调用。 */
+export function armShortcut(name: ShortcutName, run: () => void, report: (text: string) => void) {
   let alive = true;
+  let held: string | null = null;
   let busy = Promise.resolve();
   const sync = () => {
-    const want = recording() ? null : prefs().start;
+    const want = recording() ? null : prefs()[name];
     busy = busy.then(async () => {
       if (!alive || want === held) return;
       if (held) GlobalShortcut.unregister(held);
@@ -211,10 +218,10 @@ export function armStart(run: () => void, report: (text: string) => void) {
       const ok = await GlobalShortcut.register(want, run).catch(() => false);
       if (ok) {
         held = want;
-        startTaken.set("");
+        taken.set({ ...taken(), [name]: "" });
       } else {
-        startTaken.set(`${keymap.label(want)} 被别的应用占用了`);
-        report(`${keymap.label(want)} 被占用，点把手开始`);
+        taken.set({ ...taken(), [name]: `${keymap.label(want)} 被别的应用占用了` });
+        report(`${keymap.label(want)} 被占用，${FALLBACK[name]}`);
       }
     });
   };

@@ -2,7 +2,7 @@
  * [INPUT]: 不依赖任何模块。实现由同目录的 Rust crate os/ 提供（macOS 与 Windows 各一份，接口相同）。
  * [OUTPUT]: 提供 Mark 界面层与系统层之间的唯一接口：类型 Point、Rect、Element、Target、Shot、TextRead、
  *           Project、Item、Intent、MoveTo、After、Reshoot、Permissions、PermissionKind（四项授权）、TalkKey（⌃ 或 fn）、PushKey、Heard、Keep、Kept、Overview、OverviewMark，MarkOS（读屏、截图、识字、剪贴板图片、权限、项目文件夹、源码目录、按住说话的键与听到的字），
- *           以及 MarkOSAsync（耗时操作的后台版本，另有拿键盘、选中即冻结截图、框内元素、开始与停止听写、拍改后图）。真实实现见 os.native.ts。
+ *           Snap（截图截下的一整块屏），以及 MarkOSAsync（耗时操作的后台版本，另有拿键盘、选中即冻结截图、框内元素、开始与停止听写、拍改后图、更新前核对签名、截图与钉图的取屏、落盘、复制与另存为）。真实实现见 os.native.ts。
  * [POS]: mark-nsh 的系统边界。界面（App / Overlay / Handle / Library）只经它碰系统；测试用 os.mock.ts 替身。
  *        改这里 = 改两边，先改接口、再改实现。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -37,6 +37,8 @@ export type Target = {
 };
 
 export type Shot = { path: string; pixels: { w: number; h: number } };
+// 截图截下的一整块屏：覆盖的全局范围、每 pt 几个像素、原分辨率的图与缩小的打码底图（绝对路径的 PNG），打码底图每 pt 几个像素
+export type Snap = { frame: Rect; scale: number; image: string; blur: string; blurScale: number };
 // 确认时从冻结的整屏写图。context 为窗口范围（底图与全貌图都切它，1× 逻辑点、长边 ≤ 1568）；baseDest 为这扇窗口的底图：
 // 没有就写下，有就比一比画面变了没有。contextDest 为这条自己的全貌图（画上 marks：与概览图上这一条的框、圈、箭头与编号牌一样），
 // 只在窗口变了、没给底图或 forceContext 时写；cropDest 为细节图（原分辨率、长边 ≤ 1024），不给就不写。路径都是绝对路径的 .png
@@ -147,11 +149,15 @@ export interface MarkOS {
   items(projectPath: string): Item[];
   saveItem(projectPath: string, item: Omit<Item, "n"> & { n?: number }): Item; // 无 n 为新增
   deleteItem(projectPath: string, n: number): void;
+  // 删掉 shots/ 里一张已经没有批注引用的图（去掉粘贴的图、撤销时限过后）；还有引用或不在 shots/ 里就报错
+  deleteShot(projectPath: string, shot: string): void;
   reveal(path: string): void; // 在访达 / 资源管理器里打开
   // 开发版的 Mark 源码目录（mark-nsh/）。改 Mark 本身的批注靠它定位；发行版找不到源码时为 null
   sourceDir(): string | null;
   // Mark 自己的进程号：批注 Mark 本身时记进 app.pid。NSH 只给子进程的号，所以由系统层给
   ownPid(): number;
+  // 截图的暂存目录（NSH 缓存目录下的 snip/，界面画得出里面的图）。进程里第一次调用时清掉上次运行留下的整屏与钉图
+  snipDir(): string;
   // 按住说话：读键（便宜，界面每几十毫秒问一次；只读键盘状态，不要授权）与读听到的字（listen 之后）
   pushKey(key?: TalkKey): PushKey;
   heard(): Heard;
@@ -192,4 +198,16 @@ export interface MarkOSAsync {
   reshoot(spec: Reshoot): Promise<Shot | null>;
   // 系统的选文件夹窗口（可新建文件夹），从 start 开始；在主线程上开，只有后台版本。选了给绝对路径，取消为 null
   chooseFolder(start?: string): Promise<string | null>;
+  // 下好的更新能不能装（macOS：新版本满足正在跑的 Mark 的签名要求，授权才不会掉；要解包与 codesign，在后台做）。
+  // null 可以装，否则是不能装的原因（一句话，以「请从源码构建更新」结尾）。appId 是 nsh.json 的 id。Windows 恒为 null
+  updateSigner(appId: string): Promise<string | null>;
+  // 截图：截下点 at 所在的整块屏（不含 Mark 自己的窗口，钉在屏上的图也不进来），原图与打码底图写进 dir（snipDir）。
+  // 标注画在界面层，导出也在界面层画成 PNG 字节，所以系统层只管取像素与落盘
+  snapScreen(at: Point, dir: string): Promise<Snap>;
+  // 界面画好的 PNG 字节写到 dest（绝对路径的 .png，原子写），给出像素尺寸
+  writePng(bytes: Uint8Array, dest: string): Promise<Shot>;
+  // 把 path 那张 PNG 放上剪贴板（替换原来的内容）。只在用户点复制时调用；Windows 还没做，明确报错
+  copyPng(path: string): Promise<void>;
+  // 系统的另存为窗口，文件名先填 name（在主线程上开）；取消为 null。Windows 还没做，明确报错
+  saveAs(name: string): Promise<string | null>;
 }

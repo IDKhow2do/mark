@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // [INPUT]: 依赖 Node（child_process、fs）、swiftc、nsh 0.9.0（打包 ../Probe.tsx）、同目录的 Fixture.swift 与 drive.swift。
-// [OUTPUT]: node proof/run.mjs [--no-build] [--watchdog]：在本机真实屏幕上按用户的用法走一遍 Mark 的拾取，让夹具「改过了」拍改后图对照，
+// [OUTPUT]: node proof/run.mjs [--no-build] [--watchdog | --snip]：在本机真实屏幕上按用户的用法走一遍 Mark 的拾取，让夹具「改过了」拍改后图对照，
 //           再走 ⇧ 单击合成一条、⌘ 拖动挪到这里、按住 ⌃ 说话、拖把手（收起、换边一跳、三处磁吸、角上落成细条，连拍逐帧），
-//           最后验看门狗：界面线程停摆时拾取层 3 秒内收起、键鼠回到夹具；主线程卡住时进程退出、拾取层消失（--watchdog 只跑这两步）。逐条打印 PASS / FAIL，有 FAIL 以 1 退出；
+//           最后验看门狗：界面线程停摆时拾取层 3 秒内收起、键鼠回到夹具；主线程卡住时进程退出、拾取层消失（--watchdog 只跑这两步）；--snip 只验截图与钉图（复制会换掉剪贴板，故不进整套；跑完删掉截下的整块屏）。逐条打印 PASS / FAIL，有 FAIL 以 1 退出；
 //           产物（过程截图 sN-*.png、拖把手的连拍 s14-*-NN.png、日志、批注里的图）都在 /tmp/mark-proof。连拍只画夹具与验收用的 Mark 的窗口。
 // [POS]: mark-nsh 的真机验收。自建夹具应用、打包验收用的 Mark（Probe.tsx，项目文件夹在 /tmp、不注册 ⌥⌘M、不碰剪贴板），
 //        只向这两个进程发合成输入（drive 每一步都核对），跑完退出二者。不按 ⌘V：系统粘贴事件会带上用户剪贴板里的内容。不碰用户的应用、用户的 Mark 与 ~/Mark。
@@ -22,6 +22,7 @@ const FIX = `${OUT}/Fixture.app`;
 const PROBE = process.env.MARK_PROBE ?? `${OUT}/out/MarkProbe.app/Contents/MacOS/MarkProbe`; // 可换成别的验收包（比如修之前的）
 const build = !process.argv.includes("--no-build");
 const watchdogOnly = process.argv.includes("--watchdog"); // 只验看门狗（十五、十六），十几秒跑完
+const snipOnly = process.argv.includes("--snip"); // 只验截图与钉图（十八）：会换掉剪贴板里的东西，所以不进整套
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failed = 0;
 let aborted = false;
@@ -174,7 +175,7 @@ try {
   // 夹具挪没挪过（拍改后图那一步把它挪了 40×30）；--watchdog 时只验看门狗，夹具没挪
   let D = { x: 0, y: 0 };
   let n = 0;
-  if (!watchdogOnly) {
+  if (!watchdogOnly && !snipOnly) {
   // ---- 一：悬停。指针移到夹具的按钮上，高亮的是按钮 ----
   n = mark();
   drive("move", BUTTON.x - 40, BUTTON.y - 30, "wait", 120, "move", BUTTON.x, BUTTON.y);
@@ -703,6 +704,125 @@ try {
   check(keysToFixture() === keys0, "整个过程没有按键漏给夹具");
   }
 
+  // ---- 十八：截图与钉图（--snip）。点把手上的「截图」，在夹具窗口里框一块，画矩形与箭头，复制（读回剪贴板核对像素）；
+  // 再截一次钉在屏上：1:1、滚轮绕指针放大、⌥ 滚轮变淡、拖动挪、连拍看一眼、双击关；再钉一张，钉完就拿着键盘，Esc 关 ----
+  if (snipOnly) {
+    if (last("picking")?.on) {
+      drive("key", "esc");
+      await until(() => !last("picking")?.on, "先退出启动时自动开始的拾取");
+    }
+    const snipNow = async (what) => {
+      const k = mark();
+      if (!drive("ax").includes("DRIVE ax snip ")) {
+        drive("hoverid", "pick");
+        await until(() => drive("ax").includes("DRIVE ax snip "), "悬停把手后露出「截图」", 3000);
+      }
+      drive("press", "snip");
+      await until(after(k, "snip", (p) => p.on && p.snap), what, 8000);
+    };
+    const near = (a, b, d = 1.5) => Math.abs(a.x - b.x) <= d && Math.abs(a.y - b.y) <= d && Math.abs(a.w - b.w) <= d && Math.abs(a.h - b.h) <= d;
+    // 夹具窗口里的一块：工具条（约 710pt 宽）落在它下方、也在夹具窗口里，过程截图只截夹具窗口这一块
+    const R = { x: bx + 150, y: by + 60, w: 720, h: 260 };
+    // 屏上夹具的青（系统截屏取夹具里一小块，换成 sRGB）：导出的图要与它一样
+    screenshot("s19-teal", { x: R.x + R.w - 30, y: R.y + 4, w: 20, h: 20 });
+    const screenTone = stat(drive("pixel", `${OUT}/s19-teal.png`, 10, 10));
+    console.log("屏上夹具的青", screenTone);
+    await snipNow("截下这块屏");
+    check(front(), "截图时前台仍是夹具");
+    const snapped = last("snapScreen");
+    check(!!snapped && snapped.scale >= 1, `截下整块屏（${JSON.stringify(snapped?.frame)}，${snapped?.scale} 倍）`);
+    drive("drag", R.x, R.y, R.x + R.w, R.y + R.h);
+    await until(() => last("snip")?.sel && near(last("snip").sel, R), "框出夹具里的一块", 3000);
+    pass(`框出 ${JSON.stringify(last("snip").sel)}`);
+    drive("press", "snip-rect");
+    drive("drag", R.x + 40, R.y + 40, R.x + 260, R.y + 150);
+    drive("press", "snip-arrow");
+    drive("drag", R.x + R.w - 60, R.y + R.h - 40, R.x + 280, R.y + 160);
+    await until(() => last("snip")?.shapes?.join(" ") === "rect arrow", "画了矩形与箭头", 3000);
+    pass("画了矩形与箭头");
+    drive("frames", win.x, win.y, win.w, win.h, 1, `${OUT}/s20-snip`);
+    n = mark();
+    drive("press", "snip-copy");
+    const copied = await until(after(n, "copyPng"), "复制", 8000);
+    const written = since(n, "writePng")[0];
+    const px = { w: Math.round(R.w * snapped.scale), h: Math.round(R.h * snapped.scale) };
+    check(!!written && Math.abs(written.pixels.w - px.w) <= 2 && Math.abs(written.pixels.h - px.h) <= 2, `导出按原分辨率（${JSON.stringify(written?.pixels)}，应为 ${JSON.stringify(px)}）`);
+    check(!!copied.pasteboard && copied.pasteboard.w === written.pixels.w && copied.pasteboard.h === written.pixels.h, `剪贴板里正是这张（${JSON.stringify(copied.pasteboard)}）`);
+    // 截下的整屏（只取夹具里那一点的颜色，不留图）：颜色在系统层就偏了，还是导出时才偏
+    const frozenTone = stat(drive("pixel", `${snapped.dir}/screen-1.png`, Math.round((R.x + R.w - 10) * snapped.scale), Math.round((R.y + 10) * snapped.scale)));
+    console.log("截下的整屏里夹具的青", frozenTone);
+    const look = stat(drive("inspect", written.copy));
+    check(look.teal > 0.3, `导出的图是夹具那块（青色 ${look.teal}）`);
+    check(look.red > 200, `导出的图上有朱红标注（${look.red} 点）`);
+    // 颜色：截图层上看到的与屏上一样（同一套取法：系统截屏与连拍都换成 sRGB 比），导出的与截下的一样（同一张图的数值）。
+    // 选区右上角那点没有标注
+    const close = (a, b, d) => ["r", "g", "b"].every((k) => Math.abs(a[k] - b[k]) <= d);
+    const shown = stat(drive("pixel", `${OUT}/s20-snip-00.png`, Math.round((R.x + R.w - 20 - win.x) * snapped.scale), Math.round((R.y + 14 - win.y) * snapped.scale)));
+    check(close(shown, screenTone, 4), `截图层上的颜色与屏上一样（${shown.r}, ${shown.g}, ${shown.b}；屏上 ${screenTone.r}, ${screenTone.g}, ${screenTone.b}）`);
+    const tone = stat(drive("pixel", written.copy, px.w - 20, 20));
+    check(close(tone, frozenTone, 2), `导出的颜色与截下的一样（${tone.r}, ${tone.g}, ${tone.b}）`);
+    await until(() => !last("snip")?.on, "复制后截图层收起", 3000);
+    check(drive("overlay").includes("down"), "截图层不在了");
+
+    // 钉在屏上
+    await snipNow("再截一次");
+    drive("drag", R.x, R.y, R.x + R.w, R.y + R.h);
+    await until(() => last("snip")?.sel && near(last("snip").sel, R), "再框同一块", 3000);
+    n = mark();
+    drive("press", "snip-pin");
+    const pinned = await until(after(n, "pins", (p) => p.list.length === 1), "钉在屏上", 8000);
+    const pin = pinned.list[0];
+    check(near(pin.rect, R), `1:1 钉在原处（${JSON.stringify(pin.rect)}）`);
+    // 钉完就拿着键盘：系统层真把这张钉图的窗定为键盘窗口（不只是界面记着）
+    await until(after(n, "takeKeyboard", (p) => p.key && near(p.frame, pin.rect)), "钉完就拿着键盘", 3000);
+    pass("钉完就拿着键盘");
+    const axPin = () => drive("ax").split("\n").find((l) => l.startsWith(`DRIVE ax ${pin.id} `));
+    check(!!axPin(), "钉图是 Mark 的一扇窗");
+    const C = { x: R.x + 200, y: R.y + 100 }; // 钉图里的一点（图上 200, 100）
+    n = mark();
+    drive("scroll", C.x, C.y, -240);
+    const zoomed = await until(after(n, "pins", (p) => p.list[0]?.zoom !== 1), "滚轮缩放", 3000);
+    const z = last("pins").list[0];
+    const ix = (C.x - z.at.x) / z.zoom,
+      iy = (C.y - z.at.y) / z.zoom;
+    check(Math.abs(ix - 200) <= 3 && Math.abs(iy - 100) <= 3, `绕指针缩放到 ${Math.round(z.zoom * 100)}%：指针下仍是图上 (${ix.toFixed(1)}, ${iy.toFixed(1)})`);
+    check(!!zoomed, "缩放了");
+    n = mark();
+    drive("scroll", C.x, C.y, -120, "alt");
+    await until(after(n, "pins", (p) => p.list[0]?.opacity < 1), "⌥ 滚轮变淡", 3000);
+    pass(`⌥ 滚轮变淡到 ${Math.round(last("pins").list[0].opacity * 100)}%`);
+    const before = last("pins").list[0];
+    drive("drag", C.x, C.y, C.x + 80, C.y + 50);
+    await until(() => {
+      const p = last("pins")?.list[0];
+      return p && Math.abs(p.at.x - before.at.x - 80) <= 3 && Math.abs(p.at.y - before.at.y - 50) <= 3;
+    }, "拖动挪 80×50", 3000);
+    const moved = last("pins").list[0];
+    pass(`拖动挪了 (${Math.round(moved.at.x - before.at.x)}, ${Math.round(moved.at.y - before.at.y)})`);
+    const box = grow(moved.rect, 24);
+    drive("frames", box.x, box.y, box.w, box.h, 1, `${OUT}/s21-pin`);
+    const mid = { x: moved.rect.x + moved.rect.w / 2, y: moved.rect.y + moved.rect.h / 2 };
+    drive("dclick", mid.x, mid.y);
+    await until(() => last("pins")?.list.length === 0, "双击关掉", 3000);
+    await sleep(300);
+    check(!axPin(), "双击关掉，窗也没了");
+
+    // 再钉一张：钉完拿着键盘，Esc 关
+    await snipNow("第三次截图");
+    drive("drag", R.x + 100, R.y + 50, R.x + 400, R.y + 200);
+    await until(() => last("snip")?.sel?.w > 200, "框一块", 3000);
+    n = mark();
+    drive("press", "snip-pin");
+    const second = await until(after(n, "pins", (p) => p.list.length === 1 && p.focused === p.list[0].id), "钉上第二张", 8000);
+    await until(after(n, "takeKeyboard", (p) => p.key && near(p.frame, second.list[0].rect)), "第二张钉完拿着键盘", 3000);
+    drive("key", "esc");
+    await until(() => last("pins")?.list.length === 0, "Esc 关掉钉图", 3000);
+    pass(`Esc 关掉 ${second.list[0].id}`);
+    check(front(), "整个过程前台仍是夹具");
+    check(keysToFixture() === keys0, "整个过程没有按键漏给夹具");
+  }
+
+  if (!snipOnly) {
   // ---- 十五：看门狗（界面停摆一会儿）。界面线程忙 3 秒、不再报平安：系统层 1.5 秒后收起拾取层，键鼠回到夹具；
   // 忙完之后界面得知被救过，退出拾取，接着能用 ----
   const titled = () => lines(`${OUT}/fixture.log`).filter((l) => l.startsWith("FIXTURE title")).at(-1) ?? "";
@@ -764,6 +884,7 @@ try {
   check(probe.exitCode === 70 && !since(n, "hangOver").length, `界面没忙完就退出了进程（退出码 ${probe.exitCode}，停摆后 ${Date.now() - deadAt}ms）`);
   drive("click", SLOW.x + D.x, SLOW.y + D.y);
   await until(() => !titled().includes("慢识字"), "夹具标题改回来");
+  }
 } catch (e) {
   if (e instanceof Aborted) aborted = true;
   else fail(e instanceof Error ? e.message : String(e));
@@ -774,6 +895,9 @@ try {
     } catch {}
   }
   if (probe) probe.kill("SIGTERM");
+  // 截图暂存里有截下的整块屏（可能有用户的画面）：跑完就删
+  const snipDir = proof().find((p) => p.what === "snapScreen")?.dir;
+  if (snipDir && snipDir.includes("/Caches/") && snipDir.endsWith("/snip")) fs.rmSync(snipDir, { recursive: true, force: true });
   if (fixture) {
     try {
       process.kill(fixture, "SIGTERM");

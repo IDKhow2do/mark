@@ -1,6 +1,6 @@
 /**
- * [INPUT]: 依赖 pick 的拾取状态与动作、dock 的屏幕列表与拖动影子、geometry 的坐标换算、prompt 的元素名、
- *           design 的颜色与组件、Composer、Handle 的 Pill、self 的 Origin、system 的 takeKeyboard、geometry 的 hintOnTop，NSH 的 Window、View、Text。
+ * [INPUT]: 依赖 pick 的拾取状态与动作（含粒度的 usefulLevels / crumbOf / showsCrumb）、ui 的「换粒度」提示、dock 的屏幕列表与拖动影子、geometry 的坐标换算、prompt 的元素名、
+ *           design 的颜色与组件、Composer、Attachments 的看大图（ImageViewer，画在可见区里）、Handle 的 Pill、self 的 Origin、system 的 takeKeyboard、geometry 的 hintOnTop，NSH 的 Window、View、Text。
  * [OUTPUT]: 提供 Stages：每块显示器一扇全屏透明窗口，拾取时接指针，拖把手时只画影子；StageLayer 为单屏内容，预览直接铺用；
  *           WHISPER / whisperAt：框旁一句话的尺寸与位置（Probe 按它报位置）。
  * [POS]: Mark 的拾取层。只做本屏坐标与全局坐标的换算和绘制，判断都交给 pick.ts。
@@ -18,22 +18,24 @@
  *        刚出现直接到位；减少动效时不移动，只淡一下。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
-import { computed, createAnimatedValue, createMotion, effect, platform, reduceMotion, signal, Text, untracked, View, type AnimatedValue } from "nsh";
+import { cleanup, computed, createAnimatedValue, createMotion, effect, platform, reduceMotion, signal, Text, untracked, View, type AnimatedValue } from "nsh";
 import { Window } from "nsh/desktop";
 import { Composer } from "./Composer";
+import { ImageViewer, viewing } from "./Attachments";
 import { alpha, Badge, C, ease, F, M, Notice, paper, physics, R, S, SP, T, VEIL } from "./design";
 import { ghost, LAND_MS, landing, screens, shapeOf } from "./dock";
 import { anchorNear, center, chipAt, contains, hintOnTop, intersects, OPEN, PILL, screenAt, toLocal, union, type Screen } from "./geometry";
 import { Morph, Pill } from "./Handle";
 import { partLetter } from "./overview";
 import { talkKey } from "./talk";
-import type { Element, Point, Rect } from "./os";
+import type { Element, Point, Rect, Target } from "./os";
 import {
   access,
   adding,
   asArea,
   box,
   chosen,
+  crumbOf,
   down,
   drag,
   draft,
@@ -43,10 +45,12 @@ import {
   pins,
   reading,
   selecting,
+  showsCrumb,
   step,
   textBox,
   textOn,
   up,
+  usefulLevels,
   whisper,
   type Draft,
   type Whisper,
@@ -54,6 +58,7 @@ import {
 import { describe, elementName } from "./prompt";
 import { Origin } from "./self";
 import { os, osAsync } from "./system";
+import { STEP_TIP_TEXT, stepTip } from "./ui";
 
 const WHEEL_STEP = 40; // 触控板累计这么多点才跳一级，鼠标滚轮一格一级
 
@@ -134,7 +139,7 @@ function WhisperChip(p: { w: Whisper; visible: Rect; origin: Point }) {
   );
 }
 
-// 元素名与粒度：一排小格，实心的是当前这一级；↑↓ 提示可以换。跟着高亮框一起滑
+// 元素名小签：当前这一级的名字；不止一级可换时带 ↑↓。跟着高亮框一起滑
 // 位置只看本屏可见区（去掉菜单栏与程序坞），整屏大的窗口也不会把小签挤到程序坞底下
 function Chip(p: { at: Glide }) {
   return (
@@ -156,34 +161,50 @@ function Chip(p: { at: Glide }) {
         pointerEvents: "none",
       }}
     >
-      {/* 外层的签一直在（位置走弹簧），里面的名字与粒度随悬停结果换 */}
+      {/* 外层的签一直在（位置走弹簧），里面的名字随悬停结果换 */}
       {hovered() ? <ChipBody h={hovered()!} /> : null}
     </View>
   );
 }
-function ChipBody(p: { h: { target: { chain: Element[] }; level: number } }) {
+// 外框相同的几级算一级（usefulLevels），只剩一级时不写 ↑↓；第一次换粒度之前写明「↑ 选大一圈 · ↓ 选小一圈」。
+// 刚按过 ↑↓ 时名字换成层级「外一圈 › 这一圈 › 里一圈」，M.crumb 后淡回名字
+function ChipBody(p: { h: { target: Target; level: number } }) {
   const { h } = p;
+  const chain = h.target.chain;
   return (
     <>
-      <Text style={{ fontFamily: F.ui, fontSize: T.caption, color: C.ink, numberOfLines: 1, flexShrink: 1 }}>
-        {elementName(h.target.chain[h.level]!)}
-      </Text>
-      <View style={{ flexDirection: "row", gap: 2 }}>
-        {h.target.chain.map((_, i) => (
-          <View
-            style={{
-              width: 5,
-              height: 5,
-              borderRadius: R.dot,
-              backgroundColor: i === h.level ? C.mark : C.transparent,
-              borderWidth: 1,
-              borderColor: i === h.level ? C.mark : C.lineStrong,
-            }}
-          />
-        ))}
-      </View>
-      <Text style={{ fontFamily: F.ui, fontSize: T.meta, color: C.meta }}>↑↓</Text>
+      {showsCrumb(h.target) ? (
+        <Crumb {...crumbOf(chain, h.level)} />
+      ) : (
+        <Text style={{ fontFamily: F.ui, fontSize: T.caption, color: C.ink, numberOfLines: 1, flexShrink: 1 }}>{elementName(chain[h.level]!)}</Text>
+      )}
+      {usefulLevels(chain).length > 1 ? (
+        <Text testID="chip-step" style={{ fontFamily: F.ui, fontSize: T.meta, color: C.meta, numberOfLines: 1, flexShrink: 0 }}>
+          {stepTip() ? STEP_TIP_TEXT : "↑↓"}
+        </Text>
+      ) : null}
     </>
+  );
+}
+// 层级：只写角色名，这一圈加粗。每次换粒度都重新画，停 M.crumb 后淡出（减少动效时直接换回名字）
+function Crumb(p: { outer: string | null; here: string; inner: string | null }) {
+  const fade = createAnimatedValue(1);
+  if (!reduceMotion()) {
+    const t = setTimeout(() => void fade.timing(0, { duration: M.fast }), M.crumb - M.fast);
+    cleanup(() => clearTimeout(t));
+  }
+  const word = (text: string, here = false) => (
+    <Text style={{ fontFamily: F.ui, fontSize: T.caption, color: here ? C.ink : C.sub, fontWeight: here ? T.semibold : "400", numberOfLines: 1 }}>{text}</Text>
+  );
+  const sep = () => <Text style={{ fontFamily: F.ui, fontSize: T.caption, color: C.meta }}>›</Text>;
+  return (
+    <View testID="chip-crumb" style={{ flexDirection: "row", alignItems: "center", gap: SP.s4, flexShrink: 1, opacity: fade }}>
+      {p.outer ? word(p.outer) : null}
+      {p.outer ? sep() : null}
+      {word(p.here, true)}
+      {p.inner ? sep() : null}
+      {p.inner ? word(p.inner) : null}
+    </View>
   );
 }
 
@@ -518,6 +539,7 @@ export function StageLayer(p: { screen: Screen }) {
               <Arrow a={local({ ...center(draft()!.moveTo!.from), w: 0, h: 0 })} b={local({ ...draft()!.moveTo!.to, w: 0, h: 0 })} id="arrow" />
             ) : null}
             <Composer screen={s} />
+            {viewing()?.host === "stage" ? <ImageViewer {...local(s.visible)} /> : null}
           </>
         ) : null}
         {picking() && alt() && altAt() && !box() && !draft() && contains(s.frame, altAt()!) ? (

@@ -108,7 +108,7 @@ test("改一条、删一条、继续添加", async () => {
   expect(app.shows("item-4")).toBe(true);
 });
 
-test("编辑批注时粘贴图片：存进 shots/ 挂到这条，缩略图可去掉；粘文字照常插入", async () => {
+test("编辑批注时粘贴图片：存进 shots/ 挂到这条，光标处插入指代，缩略图可去掉；粘文字照常插入", async () => {
   const app = await library({ "preview.clipboardImage": "1" });
   await app.press("project-官网改版");
   await app.press("text-1");
@@ -116,15 +116,20 @@ test("编辑批注时粘贴图片：存进 shots/ 挂到这条，缩略图可去
   await app.waitFor("text:已附上图片");
   expect(journal(app)).toContainEqual({ op: "clipboardImage", args: `${ROOT}/官网改版/shots/001-paste.png` });
   await app.paste("say-1", { files: ["icons/Mark.png"] });
-  await app.waitFor("shot-shots/001-paste-2.png");
+  await app.waitFor("image-1-2");
+  expect(app.value("say-1")).toContain("[图片 #1][图片 #2]");
   await app.paste("say-1", { text: "，再大一号" });
   expect(app.value("say-1")).toContain("，再大一号");
   await app.submit("say-1");
   await app.waitFor("text:" + app.texts().find((t) => t.endsWith("，再大一号"))!);
-  expect(app.shows("shot-shots/001-paste.png")).toBe(true); // 改字不会冲掉刚粘的图
-  await app.press("unshot-shots/001-paste.png");
-  await app.waitFor("shot-shots/001-paste.png", { state: "gone" });
-  expect(app.shows("shot-shots/001-paste-2.png")).toBe(true);
+  expect(app.shows("image-1-1")).toBe(true); // 改字不会冲掉刚粘的图
+  await app.hover("image-1-1");
+  await app.press("unimage-1-1");
+  await app.waitFor("image-1-1", { state: "gone" });
+  expect(app.shows("image-1-2")).toBe(true);
+  // 说明里的指代一起去掉，别的编号不变
+  expect(app.texts().find((t) => t.endsWith("，再大一号"))).not.toContain("[图片 #1]");
+  expect(app.texts().find((t) => t.endsWith("，再大一号"))).toContain("[图片 #2]");
 });
 
 test("文件夹页里什么都没选时粘贴：一张图自成一条；剪贴板里没图就不留空条", async () => {
@@ -134,7 +139,7 @@ test("文件夹页里什么都没选时粘贴：一张图自成一条；剪贴�
   await app.keyboard.press("mod+v");
   await app.waitFor("item-2");
   expect(app.texts()).toContain("粘贴的图片");
-  expect(app.shows("shot-shots/002-paste.png")).toBe(true);
+  expect(app.shows("image-2-1")).toBe(true);
   expect(journal(app)).toContainEqual({ op: "clipboardImage", args: `${ROOT}/设置页/shots/002-paste.png` });
 });
 

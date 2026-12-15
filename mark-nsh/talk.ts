@@ -2,7 +2,7 @@
  * [INPUT]: 依赖 pick 的 picking / draft / say / box / down / up（选中与输入框）、prefs 的 prefs（用哪个键、听写语言）与 talkLabel / langsOf、system 的 os()（读键、读听到的字）
  *           与 osAsync()（开始与停止听写）、design 的 M.talkHold，NSH signal。
  * [OUTPUT]: 提供 talk（正在听：响度的最近几格；或没听成的一句话）、talkKey（按键现在的名字）、joinSpoken（把听到的接在已写的话后面）、
- *           watchTalk / unwatchTalk（拾取开始与结束时开关读键）。
+ *           watchTalk / unwatchTalk（拾取开始与结束时开关读键）、tickTalk（读一次键，计时器每 40ms 调它）与 useTalkClock（换时钟，测试用）。
  * [POS]: 按住说话。只在拾取中读键：设置里选的键（默认 ⌃，Windows Ctrl；macOS 可换 fn）单独按住 M.talkHold 才开始听，松开即停，听到的字接进输入框，回车照常记下。
  *        还没有输入框时，先像单击一样选中指针下的高亮（或点），再听。识别只在本机（系统层保证），声音不出这台电脑。
  *        按住时又按了别的键（⌃A 之类）就作废这段，输入框恢复原样。Esc 退出拾取、换一条草稿也一样作废。
@@ -36,6 +36,10 @@ export function joinSpoken(base: string, heard: string) {
   return b + (CJK.test(b) ? "" : " ") + h;
 }
 
+// 时钟：按住多久按它算。测试换成手拨的钟并自己调 tickTalk，慢机器上计时器晚到也不影响结果
+let clock = () => Date.now();
+export const useTalkClock = (now: () => number) => (clock = now);
+
 let timer: ReturnType<typeof setInterval> | null = null;
 let since: number | null = null; // 按住说话的键单独按着从何时起（界面自己计时：Windows 不给按了多久）
 let session: { base: string; draft: unknown; ready: Promise<boolean> } | null = null;
@@ -43,7 +47,7 @@ let session: { base: string; draft: unknown; ready: Promise<boolean> } | null = 
 export function watchTalk() {
   if (timer) return;
   since = null;
-  timer = setInterval(tick, TALK.poll);
+  timer = setInterval(tickTalk, TALK.poll);
 }
 export function unwatchTalk() {
   if (timer) clearInterval(timer);
@@ -53,7 +57,7 @@ export function unwatchTalk() {
   talk.set(null);
 }
 
-function tick() {
+export function tickTalk() {
   if (!picking()) return unwatchTalk();
   // 没听成的那句话跟着那条草稿走：草稿没了就收起
   if (!session && talk() && !draft()) talk.set(null);
@@ -68,8 +72,8 @@ function tick() {
     since = null;
     return;
   }
-  since ??= Date.now();
-  if (Date.now() - since >= M.talkHold && !box()) void begin();
+  since ??= clock();
+  if (clock() - since >= M.talkHold && !box()) void begin();
 }
 
 // 开始：没有输入框就先选中指针下的东西（与单击同一条路），再开麦克风

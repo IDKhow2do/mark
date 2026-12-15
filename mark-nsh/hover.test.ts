@@ -1,15 +1,16 @@
 /**
  * [INPUT]: 依赖 nsh/test、pick 的悬停、system 的 install / asyncOf、os.mock.ts 的假屏幕（正中是「立即购买」）。
  * [OUTPUT]: 验证悬停读屏同一时刻至多一个在途；回来时指针已走远的结果丢掉，改问最新位置（最新者胜）；
- *           热区：共边与里外层边上抖 1 秒（±3pt）高亮至多换一次，贴边进里层要停够 M.dwell，调粗的粒度小幅移动不丢。
+ *           热区：共边与里外层边上抖 1 秒（±3pt）高亮至多换一次，贴边进里层要停够 M.dwell，调粗的粒度小幅移动不丢；
+ *           粒度：外框相同的几级算一级（取最外层），↑↓ 一次跳过它们，小签上的层级至多三级。
  * [POS]: 悬停与系统层之间节流规则、高亮热区规则的单测。读屏回答由测试手动放行，模拟真实系统层的后台线程。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 import { expect, test } from "nsh/test";
 import { M } from "./design";
-import type { Point, Target } from "./os";
+import type { Element, Point, Rect, Target } from "./os";
 import { createMockOS } from "./os.mock";
-import { chosen, hover, hovered, start, step, stickiness, stop } from "./pick";
+import { chosen, crumbOf, hover, hovered, nextLevel, start, step, stickiness, stop, usefulLevels } from "./pick";
 import { asyncOf, install } from "./system";
 
 const BUY = { x: 960, y: 540 }; // 「立即购买」按钮
@@ -142,4 +143,23 @@ test("调粗的粒度在同一元素里小幅移动时保留", async () => {
   await wait(M.dwell + 30);
   expect(chosen()!.label).toBe("定价卡片");
   stop();
+});
+
+test("外框相同的几级算一级：↑↓ 一次跳过，小签上的层级至多三级、只写角色名", () => {
+  const r = (x: number, w: number): Rect => ({ x, y: 0, w, h: 20 });
+  const e = (role: string, frame: Rect): Element => ({ role, label: role, frame });
+  // 文字与按钮一样大，内容区铺满窗口
+  const chain = [e("AXStaticText", r(10, 40)), e("AXButton", r(10, 40)), e("AXToolbar", r(0, 200)), e("AXScrollArea", r(0, 400)), e("AXWindow", r(0, 400))];
+  expect(usefulLevels(chain)).toEqual([1, 2, 4]);
+  expect(nextLevel(chain, 0, 1)).toBe(2); // 从最深的文字往外，跳过一样大的按钮
+  expect(nextLevel(chain, 2, 1)).toBe(4); // 跳过铺满窗口的内容区，直接到窗口
+  expect(nextLevel(chain, 4, -1)).toBe(2);
+  expect(nextLevel(chain, 2, -1)).toBe(1); // 往里到按钮（与文字一样大的几级里最外层那个）
+  expect(nextLevel(chain, 1, -1)).toBe(null);
+  expect(nextLevel(chain, 4, 1)).toBe(null);
+  expect(crumbOf(chain, 2)).toEqual({ outer: "窗口", here: "工具栏", inner: "按钮" });
+  expect(crumbOf(chain, 4)).toEqual({ outer: null, here: "窗口", inner: "工具栏" });
+  expect(crumbOf(chain, 0)).toEqual({ outer: "工具栏", here: "文字", inner: null });
+  // 只有一级可换
+  expect(usefulLevels([e("AXButton", r(0, 60))])).toEqual([0]);
 });

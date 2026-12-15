@@ -1,6 +1,6 @@
-// [INPUT]: 依赖 types 的数据形状、fs 的项目文件夹、frozen 的冻结暂存、shots 的写图与概览、mac / win 的系统能力；开启 nsh 特性时依赖 nsh-core 的模块宏。
+// [INPUT]: 依赖 types 的数据形状、fs 的项目文件夹、frozen 的冻结暂存、shots 的写图与概览、snip 的截图暂存与落盘、update 的更新签名核对、mac / win 的系统能力；开启 nsh 特性时依赖 nsh-core 的模块宏。
 // [OUTPUT]: 提供 Rust 门面函数（permissions、hit_test、capture、freeze / keep_frozen / drop_frozen、render_overview、reshoot（改后图）、elements_in、read_text、
-//           clipboard_image、source_dir、take_keyboard、push_key / listen / heard / stop_listening（按住说话）、choose_folder / cloud_place（换根目录）、overlay_beat（拾取层看门狗）…，
+//           clipboard_image、snap_screen / write_png / copy_png / save_as（截图与钉图）、source_dir、take_keyboard、push_key / listen / heard / stop_listening（按住说话）、choose_folder / cloud_place（换根目录）、overlay_beat（拾取层看门狗）、update_signer（更新前核对签名）…，
 //           探针与测试直接调用），Error / Result，以及 nsh 特性下导出给 TSX 的 "mark-os" 模块 MarkOS
 //           （同步函数 + *_async 后台版本；拿键盘与选文件夹只有 async，经 run_on_main_thread 在主线程上做）。
 // [POS]: mark-os 的入口与 NSH 边界。TSX 经 os.native.ts 拿到 MarkOS，函数一一对应 os.ts 的 MarkOS 接口。
@@ -9,7 +9,9 @@
 pub mod frozen;
 pub mod fs;
 pub mod shots;
+pub mod snip;
 pub mod types;
+pub mod update;
 
 #[cfg(target_os = "macos")]
 mod mac;
@@ -24,7 +26,7 @@ use win as platform;
 use std::path::Path;
 
 use types::{
-    Element, Heard, Keep, Kept, Overview, PermissionKind, Permissions, Point, PushKey, Rect, Reshoot, Shot, TalkKey, Target, TextRead,
+    Element, Heard, Keep, Kept, Overview, PermissionKind, Permissions, Point, PushKey, Rect, Reshoot, Shot, Snap, TalkKey, Target, TextRead,
 };
 
 // ============================================================================
@@ -226,6 +228,35 @@ pub fn block_main_for_test(ms: u32) -> bool {
     platform::block_main_for_test(ms)
 }
 
+/// 下好的更新能不能装（macOS 验新 app 满足正在跑的 Mark 的签名要求，见 update.rs）：None 可以装，Some 是不能装的原因。
+pub fn update_signer(app_id: &str) -> Option<String> {
+    update::update_signer(app_id)
+}
+
+/// 截图：截下点 at 所在的整块屏（不含 Mark 自己的窗口），原图与打码底图写进 dir（见 snip::snap）。
+pub fn snap_screen(at: Point, dir: &str) -> Result<Snap> {
+    snip::snap(at, Path::new(dir))
+}
+
+/// 界面画好的 PNG 字节写到 dest（绝对路径的 .png，原子写）。
+pub fn write_png(bytes: &[u8], dest: &str) -> Result<Shot> {
+    snip::write_png(bytes, png_destination(dest)?)
+}
+
+/// 把 path 那张 PNG 放上剪贴板（截图与钉图的复制）。只在用户点复制时调用。
+pub fn copy_png(path: &str) -> Result<()> {
+    let p = Path::new(path);
+    if !p.is_file() {
+        return Err(Error::new(format!("找不到要复制的图：{path}")));
+    }
+    platform::copy_png(p)
+}
+
+/// 系统的另存为窗口，文件名先填 name；取消为 None。主线程调用。
+pub fn save_as(name: &str) -> Result<Option<String>> {
+    platform::save_as(name)
+}
+
 /// 在访达 / 资源管理器里显示这个路径。
 pub fn reveal(path: &str) -> Result<()> {
     let p = Path::new(path);
@@ -278,6 +309,12 @@ mod platform {
     }
     pub fn choose_folder(_: Option<&str>) -> Option<String> {
         None
+    }
+    pub fn copy_png(_: &Path) -> Result<()> {
+        Err(Error::new(NO))
+    }
+    pub fn save_as(_: &str) -> Result<Option<String>> {
+        Err(Error::new(NO))
     }
     pub fn cloud_place(_: &Path) -> Option<String> {
         None
@@ -499,6 +536,11 @@ mod nsh {
             crate::fs::delete_item(&project_path, n)
         }
 
+        /// 删掉 shots/ 里一张已经没有批注引用的图。
+        pub fn delete_shot(project_path: String, shot: String) -> Result<()> {
+            crate::fs::delete_shot(&project_path, &shot)
+        }
+
         /// 在访达 / 资源管理器里显示这个路径。
         pub fn reveal(path: String) -> Result<()> {
             super::reveal(&path)
@@ -522,6 +564,39 @@ mod nsh {
         /// 拍改后图（后台线程）：找回那扇窗口，切出改前那一块写到 dest；没找到窗口为 null。
         pub async fn reshoot_async(spec: Reshoot) -> Result<Option<Shot>> {
             off_thread(move || super::reshoot(spec)).await
+        }
+
+        /// 下好的更新与正在跑的 Mark 是不是同一个签名（后台线程：要解包与 codesign）。null 可以装，否则是不能装的原因。
+        pub async fn update_signer_async(app_id: String) -> Result<Option<String>> {
+            off_thread(move || Ok(super::update_signer(&app_id))).await
+        }
+
+        /// 截图的暂存目录（NSH 的缓存目录下 snip/，fs.read 放行它，界面才画得出截下的屏与钉图）。
+        /// 进程里第一次调用时清掉上次运行留下的整屏与钉图。
+        pub fn snip_dir() -> Result<String> {
+            let dir = nsh_core::cache_dir().ok_or_else(|| Error::new("没有缓存目录，截不了图"))?.join("snip");
+            crate::snip::prepare(&dir, false)?;
+            Ok(dir.to_string_lossy().into_owned())
+        }
+
+        /// 截图（后台线程）：截下点 at 所在的整块屏，原图与打码底图写进 dir。
+        pub async fn snap_screen_async(at: Point, dir: String) -> Result<Snap> {
+            off_thread(move || super::snap_screen(at, &dir)).await
+        }
+
+        /// 界面画好的 PNG 字节写到 dest（后台线程，原子写）。
+        pub async fn write_png_async(bytes: Vec<u8>, dest: String) -> Result<Shot> {
+            off_thread(move || super::write_png(&bytes, &dest)).await
+        }
+
+        /// 把一张 PNG 放上剪贴板（后台线程）。
+        pub async fn copy_png_async(path: String) -> Result<()> {
+            off_thread(move || super::copy_png(&path)).await
+        }
+
+        /// 系统的另存为窗口（在主线程上开）。取消为 null。
+        pub async fn save_as_async(name: String) -> Result<Option<String>> {
+            run_on_main_thread(move || super::save_as(&name)).await.map_err(|e| Error::new(e.to_string()))?
         }
 
         /// 放弃：释放冻结的整屏。

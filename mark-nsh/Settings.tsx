@@ -1,15 +1,16 @@
 /**
- * [INPUT]: 依赖 prefs 的设置、录快捷键、冲突与开机启动，root 的换批注文件夹（changeRoot / rootAsk / rootPath / tilde），Library 的 RootAskBox，
+ * [INPUT]: 依赖 prefs 的设置、录快捷键、冲突与开机启动，update 的更新状态与动作，root 的换批注文件夹（changeRoot / rootAsk / rootPath / tilde），Library 的 RootAskBox，
  *           projects 的 reveal，system 的权限查询与打开系统设置，self 的部件登记，design 的组件与变量，NSH 的 appInfo、openUrl、keymap、platform 与 nsh/desktop 的 Window。
  * [OUTPUT]: 提供 SettingsWindow（设置窗口）与 SettingsPage（窗口里的内容，预览铺图用）。
- * [POS]: Mark 的设置：存储位置、快捷键（开始标注可录、按住说话 ⌃ / fn 二选一）、权限（四项的状态与去开启）、通用（开机启动、听写语言）、关于（版本、源码链接、许可）。
+ * [POS]: Mark 的设置：存储位置、快捷键（开始标注与截图可录、按住说话 ⌃ / fn 二选一）、权限（四项的状态与去开启）、通用（开机启动、听写语言）、关于（版本、更新与渠道、源码链接、许可）。
+ *        有新版本时「关于」小标题旁一个小点，更新一行写现状（有新版本、下载进度、等标完再装、失败的原因），按钮跟着换（检查更新、更新、再试一次）。
  *        一扇普通窗口（会激活 Mark，菜单栏出现 Mark 的菜单），纸面与面板同一套设计变量。⌘,、托盘、面板底部与审阅下拉的齿轮打开它（入口在 Mark.tsx 与各面板）。
  *        权限在窗口拿到焦点时重查（从系统设置回来就是新的）。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 import { appInfo, effect, keymap, openUrl, platform, Scroll, signal, untracked, View, type JSX, type ViewRef } from "nsh";
 import { Window } from "nsh/desktop";
-import { Button, C, Icon, Keycap, Label, R, Segment, Separator, SP, Switch, T, Z } from "./design";
+import { Button, C, Dot, Icon, Keycap, Label, R, Segment, Separator, SP, Switch, T, Z } from "./design";
 import { RootAskBox } from "./Library";
 import type { PermissionKind } from "./os";
 import { reveal } from "./projects";
@@ -28,7 +29,7 @@ import {
   resetPref,
   savePrefs,
   settings,
-  startTaken,
+  taken,
   strokeOf,
   takeStroke,
   TALK_WHY,
@@ -38,33 +39,38 @@ import {
 } from "./prefs";
 import { os } from "./system";
 import { PREFS, UNDO } from "./ui";
+import { applyUpdate, checkUpdate, hasUpdate, updateLine, updateState, type UpdateState } from "./update";
 
 export const SETTINGS = { w: 480, h: 640, bar: 38 };
 export const REPO = "https://github.com/IDKhow2do/mark";
 const mac = platform.os === "macos";
 
 // ---- 版式：一节一个小标题，下面一张卡片，卡片里一行一项 ----
-function Section(p: { id: string; title: string; children: JSX.Element }) {
+function Section(p: { id: string; title: string; dot?: boolean; children: JSX.Element }) {
   return (
     <View testID={p.id} style={{ gap: SP.s8 }}>
-      <Label size={T.caption} color={C.meta} weight={T.medium}>
-        {p.title}
-      </Label>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: SP.s4 }}>
+        <Label size={T.caption} color={C.meta} weight={T.medium}>
+          {p.title}
+        </Label>
+        {p.dot ? <Dot id={p.id + "-dot"} /> : null}
+      </View>
       <View style={{ borderRadius: R.card, borderWidth: 1, borderColor: C.line, backgroundColor: C.raised, paddingHorizontal: SP.s12 }}>{p.children}</View>
     </View>
   );
 }
-function Row(p: { label: string; hint?: string; children?: JSX.Element; last?: boolean }) {
+function Row(p: { label: string; hint?: string; hintId?: string; hintColor?: string; below?: JSX.Element; children?: JSX.Element; last?: boolean }) {
   return (
     <>
       <View style={{ flexDirection: "row", alignItems: "center", gap: SP.s12, minHeight: 48, paddingVertical: SP.s8 }}>
         <View style={{ flex: 1, gap: SP.s2 }}>
           <Label color={C.strong}>{p.label}</Label>
           {p.hint ? (
-            <Label size={T.caption} color={C.meta} lines={2}>
+            <Label id={p.hintId} size={T.caption} color={p.hintColor ?? C.meta} lines={2}>
               {p.hint}
             </Label>
           ) : null}
+          {p.below}
         </View>
         {p.children}
       </View>
@@ -114,13 +120,13 @@ function Storage() {
   );
 }
 
-// ---- 快捷键：开始标注可录（截图上线后同样一行）；按住说话 ⌃ / fn 二选一 ----
+// ---- 快捷键：开始标注与截图可录；按住说话 ⌃ / fn 二选一 ----
 function Recorder(p: { name: ShortcutName; label: string }) {
   let node: ViewRef | undefined;
   const now = () => prefs()[p.name];
   const on = () => recording() === p.name;
   const error = () => (recordError()?.name === p.name ? recordError()!.text : "");
-  const taken = () => (p.name === "start" && !on() ? startTaken() : "");
+  const busy = () => (on() ? "" : (taken()[p.name] ?? ""));
   return (
     <View style={{ gap: SP.s4, paddingVertical: SP.s8 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: SP.s12 }}>
@@ -150,9 +156,9 @@ function Recorder(p: { name: ShortcutName; label: string }) {
           }}
         />
       </View>
-      {error() || taken() ? (
+      {error() || busy() ? (
         <Label id={`key-${p.name}-error`} size={T.caption} color={C.danger} lines={2}>
-          {error() || taken()}
+          {error() || busy()}
         </Label>
       ) : null}
     </View>
@@ -164,6 +170,8 @@ function Shortcuts() {
     <View ref={ref}>
       <Section id="settings-shortcuts" title="快捷键">
         <Recorder name="start" label="开始标注" />
+        <Separator />
+        <Recorder name="shot" label="截图" />
         <Separator />
         <Row label="按住说话" hint={`拾取中单独按住 · ${TALK_WHY}`} last>
           {mac ? (
@@ -274,18 +282,84 @@ function General() {
   );
 }
 
-// ---- 关于：版本、源码、许可 ----
+// ---- 更新：一行写现状与该做的事，下面一行选渠道 ----
+// 组件只画一次：这一行写成随 updateState 重画的表达式（About 里 {updateRow(updateState())}）
+const notesOpen = signal(false);
+function updateRow(s: UpdateState) {
+  const found = "found" in s ? s.found : undefined;
+  const failed = s.kind === "failed";
+  const action =
+    s.kind === "available"
+      ? { id: "settings-update", label: found!.canInstall ? "更新" : "去下载", run: applyUpdate, primary: true }
+      : failed && s.retry
+        ? { id: "settings-update-retry", label: "再试一次", run: () => void (s.found ? applyUpdate() : checkUpdate(true)), primary: false }
+        : s.kind === "idle" || s.kind === "latest"
+          ? { id: "settings-check-update", label: "检查更新", run: () => void checkUpdate(true), primary: false }
+          : null;
+  // 下载进度：一条细线，宽度跟着下载走
+  const bar =
+    s.kind === "downloading" ? (
+      <View testID="settings-update-progress" style={{ height: 3, borderRadius: R.pill, backgroundColor: C.band, marginTop: SP.s4, overflow: "hidden" }}>
+        <View style={{ height: 3, width: `${Math.round((s.progress ?? 0.05) * 100)}%`, backgroundColor: C.mark }} />
+      </View>
+    ) : null;
+  // 有新版本时可以展开更新内容
+  const notes =
+    s.kind === "available" && found?.notes ? (
+      <View style={{ gap: SP.s4 }}>
+        <TextAction id="settings-update-notes" label={notesOpen() ? "收起更新内容" : "更新内容…"} action={() => notesOpen.set(!notesOpen())} />
+        {notesOpen() ? (
+          <Label id="settings-update-notes-text" size={T.caption} color={C.sub} lines={8}>
+            {found.notes}
+          </Label>
+        ) : null}
+      </View>
+    ) : null;
+  return (
+    <Row
+      label="更新"
+      hint={updateLine(s)}
+      hintId="settings-update-line"
+      hintColor={failed ? C.warn : s.kind === "available" ? C.strong : undefined}
+      below={
+        <>
+          {bar}
+          {notes}
+        </>
+      }
+    >
+      {action ? <Button id={action.id} label={action.label} primary={action.primary} action={action.run} /> : null}
+    </Row>
+  );
+}
+
+// ---- 关于：版本、更新、源码、许可 ----
 function About() {
   const ref = part("Settings.about", "设置 · 关于");
   const info = appInfo();
   const version = `${info.version ?? "0.0.0"}（${info.build ?? 0}）${info.development ? " · 开发版" : ""}`;
   return (
     <View ref={ref}>
-      <Section id="settings-about" title="关于">
+      <Section id="settings-about" title="关于" dot={hasUpdate()}>
         <Row label="Mark" hint="在屏幕上圈出要改的地方，交给 Agent">
           <Label id="settings-version" size={T.caption} color={C.sub}>
             {version}
           </Label>
+        </Row>
+        {updateRow(updateState())}
+        <Row label="更新渠道" hint="每夜版跟着最新的改动，可能不稳">
+          <Segment
+            id="updateChannel"
+            value={prefs().channel}
+            options={[
+              { value: "stable", label: "正式版" },
+              { value: "nightly", label: "每夜版" },
+            ]}
+            onChange={(channel) => {
+              savePrefs({ channel });
+              void checkUpdate(true); // 换了渠道就按新渠道查一次
+            }}
+          />
         </Row>
         <Row label="源码" hint={REPO.replace("https://", "")}>
           <Button id="settings-repo" label="在 GitHub 上看" action={() => void openUrl(REPO).catch(() => false)} />

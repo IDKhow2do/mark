@@ -24,6 +24,13 @@
 - chevron-left.svg 返回项目列表。
 - chevron-right.svg 进入项目。
 - settings.svg 齿轮：打开设置（项目面板底部、审阅下拉顶行）。
+- crop.svg 截图（把手上与托盘）。
+- square.svg、arrow-up-right.svg、pen-line.svg、highlighter.svg、list-ordered.svg、grid-3x3.svg 截图标注的工具：矩形、箭头、画笔、荧光笔、编号、打码（文字用 type.svg）。
+- redo-2.svg 截图标注的重做。
+- pin.svg 钉在屏上。
+- download.svg 另存为。
+- folder-input.svg 存进当前组。
+- x.svg 放弃这次截图。
 - LICENSE 随包分发的 Lucide 图标许可。
 
 SVG 由 design.tsx 的 Icon 统一着色。

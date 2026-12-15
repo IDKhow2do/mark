@@ -9,7 +9,7 @@
 import { expect, open, test, type App } from "nsh/test";
 
 const PILL = { w: 58, h: 40 };
-const OPEN = { w: 255, h: 40 };
+const OPEN = { w: 287, h: 40 };
 const LINGER = 280; // design/tokens.json 的 duration-linger
 const TIP = 400; // duration-tooltip
 const SURFACE = "surface-0000000000000001";
@@ -49,7 +49,7 @@ test("悬停展开，离开稍等再收起；回来得快就不收", async () =>
   await app.hover("handle");
   await app.waitFor("undo");
   await app.waitUntil(() => app.layout("handle")!.width === OPEN.w);
-  for (const id of ["pick", "textToggle", "handoff", "newGroup", "history", "undo"]) expect(app.shows(id)).toBe(true);
+  for (const id of ["pick", "textToggle", "snip", "handoff", "newGroup", "history", "undo"]) expect(app.shows(id)).toBe(true);
   // 离开去拾取层：linger 之内回来，不收
   await app.press("pick");
   await app.hover(SURFACE);

@@ -10,7 +10,7 @@
 import { expect, open, test, type App } from "nsh/test";
 
 const PILL = { w: 58, h: 40 }; // 收起的把手
-const OPEN = { w: 255, h: 40 }; // 展开的把手：窗口按它留好宽度
+const OPEN = { w: 287, h: 40 }; // 展开的把手：窗口按它留好宽度
 const START = { x: 931, y: 28 }; // 首次出现：屏宽 1920 正中，离顶 28
 const LAND = 300; // 落定动画 180ms + 移窗余量
 const MAGNET = 28; // design/tokens.json 的 state-dock-magnet

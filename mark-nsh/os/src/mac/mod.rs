@@ -2,7 +2,7 @@
 //          以及 AppKit 的 NSWorkspace、NSApplication、NSPanel。
 // [OUTPUT]: 提供 macOS 版 permissions、open_permission_settings、pointer、hit_test、selected_text、capture、read_text、
 //           clipboard_image、Still / freeze / keep（冻结现场与落盘）、window（拍改后图：找回一扇窗口单独截）、push_key / listen / heard / stop_listening（按住说话，见 speech）、elements_in、reveal、
-//           choose_folder（NSOpenPanel 选文件夹）、cloud_place（iCloud 与云盘的位置）、take_keyboard（拾取层面板拿键盘，不激活 Mark）、
+//           choose_folder（NSOpenPanel 选文件夹）、save_as（NSSavePanel 另存为）、copy_png（截图放上剪贴板）、cloud_place（iCloud 与云盘的位置）、take_keyboard（拾取层面板拿键盘，不激活 Mark）、
 //           overlay_beat / block_main_for_test（拾取层的看门狗，见 watchdog）。
 // [POS]: mark-os 的 macOS 实现（14+）。函数签名与 win 模块一致，由 lib.rs 按 cfg 选用。
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -26,7 +26,7 @@ pub use watchdog::{beat as overlay_beat, block_main_for_test};
 use std::path::Path;
 
 use objc2::MainThreadMarker;
-use objc2_app_kit::{NSApplication, NSModalResponseOK, NSOpenPanel, NSPanel, NSPopUpMenuWindowLevel, NSWindowStyleMask, NSWorkspace};
+use objc2_app_kit::{NSApplication, NSModalResponseOK, NSOpenPanel, NSPanel, NSPopUpMenuWindowLevel, NSSavePanel, NSWindowStyleMask, NSWorkspace};
 use objc2_application_services::{AXIsProcessTrustedWithOptions, kAXTrustedCheckOptionPrompt};
 use objc2_core_foundation::{CFBoolean, CFDictionary, CFString, CFType};
 use objc2_core_graphics::{CGEvent, CGImage, CGRequestScreenCaptureAccess};
@@ -123,6 +123,11 @@ pub fn text_layout(rect: Rect) -> Result<TextRead> {
     ocr::layout(&image, covered)
 }
 
+/// 把 path 那张 PNG 放上剪贴板（截图与钉图的「复制」）。
+pub fn copy_png(path: &Path) -> Result<()> {
+    clipboard::copy_png(path)
+}
+
 pub fn clipboard_image(dest: &Path) -> Result<Option<Shot>> {
     clipboard::clipboard_image(dest)
 }
@@ -163,6 +168,25 @@ pub fn choose_folder(start: Option<&str>) -> Option<String> {
         return None;
     }
     Some(panel.URL()?.path()?.to_string())
+}
+
+/// 系统的另存为窗口：文件名先填 name，可新建文件夹。没写 .png 的补上。用户点了「另存为…」才开，所以把 Mark 叫到前台。
+/// 必须在主线程调用。取消为 None。
+pub fn save_as(name: &str) -> Result<Option<String>> {
+    let Some(mtm) = MainThreadMarker::new() else { return Err(Error::new("另存为窗口要在主线程上开")) };
+    let panel = NSSavePanel::savePanel(mtm);
+    panel.setNameFieldStringValue(&NSString::from_str(name));
+    panel.setCanCreateDirectories(true);
+    panel.setLevel(NSPopUpMenuWindowLevel);
+    NSApplication::sharedApplication(mtm).activate();
+    if panel.runModal() != NSModalResponseOK {
+        return Ok(None);
+    }
+    let Some(mut path) = panel.URL().and_then(|u| u.path()).map(|p| p.to_string()) else { return Ok(None) };
+    if !path.to_lowercase().ends_with(".png") {
+        path.push_str(".png");
+    }
+    Ok(Some(path))
 }
 
 /// path 落在会被云盘同步的地方时说是哪儿，见 fs::cloud_place。「桌面」「文稿」是否在同步：
