@@ -11,7 +11,7 @@
  */
 import { effect, Image, signal, Text, untracked, View } from "nsh";
 import { Window } from "nsh/desktop";
-import { dropToken, imageNo, pastedOf } from "./attach";
+import { dropToken, imageNo, pastedOf, pictureName } from "./attach";
 import { alpha, C, ease, F, M, paper, R, SCRIM, SP, T, Z } from "./design";
 import { dock, screens } from "./dock";
 import { center, screenAt } from "./geometry";
@@ -70,7 +70,7 @@ export function ImageViewer(p: { x: number; y: number; w: number; h: number }) {
       </View>
       <View style={{ ...paper(R.pill), flexDirection: "row", alignItems: "center", gap: SP.s8, height: VIEW.caption, paddingHorizontal: SP.s12 }}>
         <Text testID="viewer-caption" style={{ fontFamily: F.ui, fontSize: T.caption, color: C.ink, fontVariant: ["tabular-nums"], numberOfLines: 1 }}>
-          {`${imageNo(shot()) ? "#" + imageNo(shot()) : "细节图"} · ${v().index + 1}/${v().shots.length}`}
+          {`${pictureName(shot())} · ${v().index + 1}/${v().shots.length}`}
         </Text>
         <Text style={{ fontFamily: F.ui, fontSize: T.meta, color: C.meta, numberOfLines: 1 }}>
           {v().shots.length > 1 ? "←/→ 换一张 · 滚轮缩放 · Esc 关" : "滚轮缩放 · Esc 关"}

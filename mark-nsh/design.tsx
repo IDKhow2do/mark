@@ -3,13 +3,13 @@
  *           icons/ 下的 Lucide 线性图标。
  * [OUTPUT]: 提供变量：C（颜色）、F（字族）、T（字号）、R（圆角）、S（阴影）、SP（间距）、Z（控件尺寸）、M（时长与比例，含拾取高亮的 dwell 与 slop、换粒度后层级的 crumb、按住说话的 talkHold）、
  *           SPRING（四种弹簧，hover 给拾取高亮）、STATE（交互状态：静止、悬停、按下、开、强开、焦点、禁用）、alpha、VEIL、SCRIM（看大图的压暗层）、INK（截图标注的十二色、四档粗细、马赛克格子、最近颜色的个数与压暗）；
- *           材质：paper（纸面）、glass（玻璃珠，只给把手）、material；动效：ease、springy、layoutSpring、enter；
+ *           材质：paper（纸面）、glass（玻璃珠，只给把手）、material；动效：ease、springy、layoutSpring、glide（框在目标间滑过去）、enter；
  *           组件：Icon、ToolButton、Toggle、Switch（滑块开关）、Segment（几选一的分段）、Keycap（键帽：快捷键的显示与录制框）、Group、Separator、Tip、Notice（提醒条）、Badge（一行等宽数字，超过 99 写 99+，字多了横向变长；badgeText / badgeWidth）、CountBadge、Button、Label、Dot（提醒小点：有新版本）。
  * [POS]: Mark 唯一的视觉入口。数值全部取自设计变量；朱红 action-mark 只给批注标记。
  *        其他文件只用这里的变量与组件，不写颜色、时长、阴影（probes/mark-tokens.mjs 守着）。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
-import { createMotion, effect, Image, platform, reduceMotion, Text, View, type JSX, type KeyEvent, type ViewRef } from "nsh";
+import { createMotion, effect, Image, platform, reduceMotion, Text, View, type JSX, type KeyEvent, type Motion, type MotionChannel, type ViewRef } from "nsh";
 import tokens from "../design/tokens.json";
 import check from "./icons/check.svg";
 import chevronDown from "./icons/chevron-down.svg";
@@ -120,8 +120,6 @@ export const INK = {
   badge: [10, 13, 16, 20],
   cells: [6, 9, 13, 18],
   recent: 5,
-  // 不挑颜色时，每画一笔换下一个：朱红、蓝、赭黄、绿、墨蓝（colors 里的下标，相邻的对比开）
-  rotation: [0, 6, 3, 4, 7],
   // 自选颜色的取色器：色块（饱和 × 明度）高、色相条高、拖动处的圈
   picker: { square: 96, hue: 12, ring: 10 },
   marker: 4,
@@ -279,6 +277,16 @@ export function layoutSpring(name: SpringName = "soft") {
     create: { type: "easeOut" as const, property: "opacity" as const, duration: M.fast },
     delete: { type: "easeOut" as const, property: "opacity" as const, duration: M.instant },
   };
+}
+// 滑过去：一组原生动画值按 spring-hover 弹簧走到 to（临界阻尼不过冲，中途改道接着当下的位置与速度，不跳也不重来）；
+// jump 或减少动效时直接到位。拾取的高亮框与截图里悬停吸附的框共用
+export function glide(m: Motion, to: { [K in MotionChannel]?: number }, jump = false) {
+  if (jump || reduceMotion()) {
+    for (const [k, v] of Object.entries(to)) m[k as MotionChannel].set(v);
+    return;
+  }
+  const ends = Object.fromEntries(Object.entries(to).map(([k, v]) => [k, [v, v]]));
+  void m.play({ keyframes: ends, spring: physics("hover") });
 }
 // 浮层出现：从锚点方向浮出 4pt，解释「它是从这里来的」；150ms 内落定，不挡打字
 export function enter(dy = 4, scale = 1) {

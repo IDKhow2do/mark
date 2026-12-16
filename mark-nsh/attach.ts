@@ -2,8 +2,9 @@
  * [INPUT]: 不依赖别的模块（纯函数）。
  * [OUTPUT]: 提供 isPasted / imageNo / pastedOf（粘贴图与它的编号）、nextImageName（下一张粘贴图的文件名）、
  *           tokenOf / IMAGE_TOKEN（说明里指一张图的写法「[图片 #k]」）、dropToken（去掉某张图的指代）、
- *           keepAtomic（输入框里改字时把「[图片 #k]」当一整块：删到它就整块删掉，往它中间打字挪到它后面）。
- * [POS]: 粘贴图片的编号与说明里的指代。界面（Attachments、Composer、Library、Review）与 projects 共用。
+ *           keepAtomic（输入框里改字时把「[图片 #k]」当一整块：删到它就整块删掉，往它中间打字挪到它后面）、
+ *           picturesOf / sceneOf / pictureName（一条的图：认得出是哪一处的在前；看图的标题）。
+ * [POS]: 粘贴图片的编号与说明里的指代，以及一条批注有哪些图可看。界面（Attachments、Composer、Library、Review）与 projects 共用。
  *        编号取自文件名，不重排：NNN-paste.png 是 #1，NNN-paste-k.png 是 #k。去掉一张后别的编号不变，
  *        它的指代从说明里一起去掉；之后再粘贴，取最小的空号。
  *        NSH 的 Input 只有纯文字，做不出原子的小块：指代在框里就是「[图片 #k]」这几个字，删与打字的原子性在这里补。
@@ -19,6 +20,24 @@ export function imageNo(shot: string): number {
 export type Pasted = { shot: string; k: number };
 export const pastedOf = (shots: readonly string[]): Pasted[] =>
   shots.filter(isPasted).map((shot) => ({ shot, k: imageNo(shot) })).sort((a, b) => a.k - b.k);
+
+// 一条批注的图，认得出是哪一处的在前：细节图、全貌图、概览图（框和编号画在那扇窗口上），再是粘贴的图。路径相对项目文件夹
+const CROP = /-crop\.png$/;
+const CONTEXT = /-context\.png$/;
+const OVERVIEW = /(^|\/)overview-\d+\.png$/;
+type Pictured = { shots: readonly string[]; overview?: { k: number } };
+export const sceneOf = (i: Pictured): string[] => [
+  ...i.shots.filter((s) => CROP.test(s)),
+  ...i.shots.filter((s) => CONTEXT.test(s)),
+  ...(i.overview ? [`shots/overview-${i.overview.k}.png`] : []),
+];
+export const picturesOf = (i: Pictured): string[] => [...sceneOf(i), ...pastedOf(i.shots).map((x) => x.shot)];
+export function pictureName(shot: string) {
+  if (isPasted(shot)) return "#" + imageNo(shot);
+  if (CONTEXT.test(shot)) return "全貌图";
+  if (OVERVIEW.test(shot)) return "概览图";
+  return "细节图";
+}
 
 /** 第 n 条的下一张粘贴图：取最小的空号。taken 为这条已有的与正等着删的图。 */
 export function nextImageName(n: number, taken: ReadonlySet<string>) {

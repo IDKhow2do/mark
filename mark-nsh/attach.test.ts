@@ -1,12 +1,12 @@
 /**
  * [INPUT]: 依赖 nsh/test、attach 的编号与指代规则。
  * [OUTPUT]: 验证粘贴图的编号取自文件名（不重排）、下一张取最小的空号（等着删的不算空）、去掉指代时空格只留一个，
- *           以及「[图片 #k]」在输入框里是一整块：退格删到它整块删、删一段碰到它连它一起删、往它中间打字挪到它后面、别处照常。
+ *           一条的图认得出是哪一处的在前（细节、全貌、概览，再是粘贴的），以及「[图片 #k]」在输入框里是一整块：退格删到它整块删、删一段碰到它连它一起删、往它中间打字挪到它后面、别处照常。
  * [POS]: 粘贴图片指代的单测。界面上的粘贴、去掉、撤销与看大图在 attachments.test.tsx。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 import { expect, test } from "nsh/test";
-import { dropToken, imageNo, keepAtomic, nextImageName, pastedOf, tokenOf } from "./attach";
+import { dropToken, imageNo, keepAtomic, nextImageName, pastedOf, pictureName, picturesOf, tokenOf } from "./attach";
 
 test("编号取自文件名，去掉一张别的不变；下一张取最小的空号", () => {
   expect(imageNo("shots/001-paste.png")).toBe(1);
@@ -40,4 +40,12 @@ test("指代是一整块：退格、删一段、往中间打字", () => {
   expect(keepAtomic(t, "成" + tokenOf(2) + "那样")).toEqual({ value: "成" + tokenOf(2) + "那样" });
   // 整块选中删掉也照常
   expect(keepAtomic(t, "改成那样")).toEqual({ value: "改成那样" });
+});
+
+test("一条的图：细节图、全貌图、概览图在前，粘贴的图按编号在后；看图标题写是哪种", () => {
+  const shots = ["shots/004-paste-2.png", "shots/004-context.png", "shots/004-paste.png", "shots/004-crop.png"];
+  const all = picturesOf({ shots, overview: { k: 2 } });
+  expect(all).toEqual(["shots/004-crop.png", "shots/004-context.png", "shots/overview-2.png", "shots/004-paste.png", "shots/004-paste-2.png"]);
+  expect(all.map(pictureName)).toEqual(["细节图", "全貌图", "概览图", "#1", "#2"]);
+  expect(picturesOf({ shots: [] })).toEqual([]);
 });

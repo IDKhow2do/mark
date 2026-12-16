@@ -12,7 +12,7 @@
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 import { computed, createMotion, effect, Image, keymap, reduceMotion, Scroll, signal, Text, untracked, View, type InputRef } from "nsh";
-import { imageNo, keepAtomic, pastedOf, tokenOf } from "./attach";
+import { imageNo, keepAtomic, picturesOf, tokenOf } from "./attach";
 import { openViewer, viewing } from "./Attachments";
 import { hasUpdate } from "./update";
 import { Input } from "nsh/base";
@@ -61,9 +61,8 @@ export function escapeReview(): boolean {
 }
 
 const KIND: Record<Item["kind"], Glyph> = { element: "element", area: "area", point: "point", text: "text", image: "image" };
-// 缩略图：先用局部图，其次粘贴的图；点开看的是这两种
-const viewable = (i: Item) => [...i.shots.filter((s) => /-crop\.png$/.test(s)), ...pastedOf(i.shots).map((x) => x.shot)];
-const thumbOf = (i: Item) => viewable(i)[0];
+// 缩略图：细节图、全貌图、概览图，其次粘贴的图（picturesOf）；点开看的是这条的全部图
+const thumbOf = (i: Item) => picturesOf(i)[0];
 
 // 正在改的那条的输入框：同一时刻只有一条在改。粘贴图片在后台，回来时行可能已重建，按这里找当下的输入框
 let reviewInput: InputRef | undefined;
@@ -167,13 +166,13 @@ function Row(p: { path: string; item: Item }) {
           )}
         </View>
       ) : shot ? (
-        // 点缩略图看大图（这条的细节图与粘贴的图），不进文件夹页
+        // 点缩略图看大图（这条的全部图），不进文件夹页
         <View
           testID={"review-thumb-" + n}
           role="button"
           accessibilityLabel="看大图"
           onPress={() => {
-            const shots = viewable(p.item);
+            const shots = picturesOf(p.item);
             openViewer({ path: p.path, shots, index: Math.max(0, shots.indexOf(shot)), host: "window", from: "review" });
           }}
           style={{ cursor: "zoom-in" }}

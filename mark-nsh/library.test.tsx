@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 nsh/test、Preview.tsx（替身预置「官网改版」三条、「设置页」一条）。
- * [OUTPUT]: 验证项目即文件夹：右上角关闭（文件夹页与列表页）、新建、改名、打开文件夹、复制提示词的内容、每条的复制与在访达中显示、改 / 删批注、粘贴图片挂到批注、继续添加、
+ * [OUTPUT]: 验证项目即文件夹：右上角关闭（文件夹页与列表页）、新建、改名、打开文件夹、复制提示词的内容、每条的图（点开看大图）、每条的复制与在访达中显示、改 / 删批注、粘贴图片挂到批注、继续添加、
  *           复制即交出去（当前组合上，下一条进新组）、列表行上的复制与在访达中显示、旧根目录搬到 ~/Mark、
  *           Esc 先退编辑再关面板；原先在把手下拉里的入口：把手的「历史」打开当前组，「交出去」复制提示词并亮对勾，
  *           「新建组」建一个空组；权限与设置在面板里。
@@ -76,6 +76,21 @@ test("每条右边：复制原话、在访达里选中这一条的文件", async
   expect(app.texts()).toContain(say.split("\n")[0]);
   await app.press("locate-1");
   expect(journal(app)).toContainEqual({ op: "reveal", args: `${ROOT}/官网改版/items/001.json` });
+});
+
+test("历史里每条带它的图：有细节图的露出来，点开看大图并写是哪种图；没图的条不占地方", async () => {
+  const app = await library();
+  await app.press("project-官网改版");
+  await app.waitFor("item-1");
+  expect(app.shows("scene-1")).toBe(true);
+  expect(app.shows("scene-2")).toBe(true);
+  expect(app.shows("scene-3")).toBe(false); // 第 3 条没存图
+  await app.press("scene-1");
+  await app.waitFor("viewer");
+  expect(app.texts()).toContain("细节图 · 1/1");
+  await app.keyboard.press("escape");
+  await app.waitFor("viewer", { state: "gone" });
+  expect(app.shows("library")).toBe(true); // 看图时面板不收
 });
 
 test("改一条、删一条、继续添加", async () => {

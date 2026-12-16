@@ -1,20 +1,20 @@
 /**
  * [INPUT]: 依赖 snip 的截图状态与动作（工具、各工具的样式、最近颜色、二级菜单、自选颜色的取色器）、ColorPicker 的取色器、ink 的 drawShapes 与 hexOf、KINDS 与 badgeText、prefs 的 keyLabel（提示里写现在的工具键与批注键）、
- *           design 的颜色、INK、状态与组件（ToolButton、Icon、Separator、Tip、paper、enter、springy、STATE）、geometry 的 clamp / toLocal，
- *           system 的 takeKeyboard，NSH 的 Canvas、Image、Input、Text、View、effect、untracked 与 nsh/desktop 的 Window。
+ *           design 的颜色、INK、状态与组件（ToolButton、Icon、Separator、Tip、paper、enter、springy、glide、STATE）、geometry 的 clamp / toLocal，
+ *           system 的 takeKeyboard，NSH 的 Canvas、Image、Input、Text、View、effect、untracked、createMotion 与 nsh/desktop 的 Window。
  * [OUTPUT]: 提供 SnipWindow（截图层：盖住指针所在那块屏的一扇窗）、SnipLayer（单屏内容，预览直接铺用）、BAR（工具条的大小）、barAt（工具条放哪）。
  * [POS]: 截图的界面。画冻结的那一屏、选区外压暗、选区边框与八个把手、像素尺寸、标注（与导出同一个 drawShapes）、文字输入、工具条、二级菜单与按钮提示；
  *        工具条分三区（画：六个工具各带 ⌄ | 改：橡皮擦、撤销、重做 | 出：放弃、钉住、另存为、存进当前组、批注、复制；批注与复制是淡朱红底，一眼看得见），按钮位置在这里算好（layout），提示与菜单按它对齐；
  *        样式、颜色与粗细在各工具的二级菜单里（Mark 自绘，从工具条那一侧浮出），条上只在拿着的工具右下角露当前颜色；
- *        判断都交给 snip.ts。还没选时悬停吸附的窗口或控件描一圈并露出尺寸，底部一句怎么用。
+ *        判断都交给 snip.ts。还没选时悬停吸附的窗口或控件描一圈并露出尺寸（换目标时框、压暗与尺寸签按 spring-hover 滑过去），底部一句怎么用。
  *        截图层与拾取层一样是不激活应用的面板：focus 后请系统层把它定为键盘窗口（打字、Esc、⌘C），前台仍是原应用。
  *        冻结的画面还在路上时（系统层写原图要一会儿）底下是活的屏幕，压暗照样盖着，看起来一样。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
-import { Canvas, computed, effect, Image, signal, Text, untracked, View, type JSX } from "nsh";
+import { Canvas, computed, createMotion, effect, Image, signal, Text, untracked, View, type JSX, type Motion } from "nsh";
 import { Input } from "nsh/base";
 import { Window } from "nsh/desktop";
-import { C, enter, F, Icon, INK, M, paper, R, Separator, SP, springy, STATE, T, Tip, ToolButton, Z, type Glyph } from "./design";
+import { C, enter, F, glide, Icon, INK, M, paper, R, Separator, SP, springy, STATE, T, Tip, ToolButton, Z, type Glyph } from "./design";
 import { clamp, toLocal, type Screen } from "./geometry";
 import { ColorPicker, PICKER_H } from "./ColorPicker";
 import { badgeText, drawShapes, hexOf, KINDS, type Kind, type Shape, type Size, type Tool } from "./ink";
@@ -155,6 +155,39 @@ function Dim(p: { hole: Rect | null; w: number; h: number }) {
   );
 }
 
+// ---- 还没选时悬停吸附的框：换目标时框、压暗与尺寸签按 spring-hover 滑过去（同拾取的高亮），刚出现时直接到位 ----
+// 框是 box 的 translateX/Y（左上角）与 scaleX/Y（宽高），本屏坐标；压暗的四块由它算出，边线粗细不随大小变
+type Hovered = { box: Motion; chip: Motion; shown: Rect | null };
+function hoverTo(g: Hovered, r: Rect | null, chip: Point) {
+  const jump = !g.shown;
+  g.shown = r;
+  if (!r) return;
+  glide(g.box, { translateX: r.x, translateY: r.y, scaleX: Math.max(r.w, 1), scaleY: Math.max(r.h, 1) }, jump);
+  glide(g.chip, { translateX: chip.x, translateY: chip.y }, jump);
+}
+const HOVER_EDGE = 2;
+function HoverGlide(p: { g: Hovered; w: number; h: number; label: string; size: string }) {
+  const { translateX: x, translateY: y, scaleX: w, scaleY: h } = p.g.box;
+  const at = { position: "absolute" as const, left: 0, top: 0, width: 1, height: 1, transformOrigin: "top left", pointerEvents: "none" as const };
+  const dim = { ...at, backgroundColor: INK.dim };
+  const edge = { ...at, backgroundColor: C.mark };
+  return (
+    <>
+      <View style={{ ...dim, width: p.w, transform: [{ scaleY: y }] }} />
+      <View style={{ ...dim, width: p.w, transform: [{ translateY: y.add(h) }, { scaleY: y.add(h).mul(-1).add(p.h) }] }} />
+      <View style={{ ...dim, transform: [{ translateY: y }, { scaleX: x }, { scaleY: h }] }} />
+      <View style={{ ...dim, transform: [{ translateX: x.add(w) }, { translateY: y }, { scaleX: x.add(w).mul(-1).add(p.w) }, { scaleY: h }] }} />
+      <View testID="snip-hover" accessibilityLabel={p.label} style={{ ...edge, height: HOVER_EDGE, transform: [{ translateX: x }, { translateY: y }, { scaleX: w }] }} />
+      <View style={{ ...edge, height: HOVER_EDGE, transform: [{ translateX: x }, { translateY: y.add(h).add(-HOVER_EDGE) }, { scaleX: w }] }} />
+      <View style={{ ...edge, width: HOVER_EDGE, transform: [{ translateX: x }, { translateY: y }, { scaleY: h }] }} />
+      <View style={{ ...edge, width: HOVER_EDGE, transform: [{ translateX: x.add(w).add(-HOVER_EDGE) }, { translateY: y }, { scaleY: h }] }} />
+      <View style={{ position: "absolute", left: 0, top: 0, pointerEvents: "none", transform: [{ translateX: p.g.chip.translateX }, { translateY: p.g.chip.translateY }] }}>
+        <Chip id="snip-size" text={p.size} at={{ x: 0, y: 0 }} />
+      </View>
+    </>
+  );
+}
+
 // 选区：朱红细边与八个把手（只是画；落在哪个把手由 snip.handleAt 判断）
 function Selection(p: { r: Rect; live: boolean }) {
   const k = INK.handle;
@@ -276,7 +309,7 @@ const OUT: { id: string; glyph: Glyph; label: string; keys?: () => string | unde
   { id: "saveAs", glyph: "download", label: "另存为…", keys: () => "⇧⌘S", run: () => void finish("saveAs") },
   { id: "save", glyph: "folderInput", label: "存进当前组（只存图）", keys: () => "⌘S", run: () => void finish("save") },
   { id: "mark", glyph: "pen", label: "批注 · 记成一条，接着写一句", keys: () => keysOf("snipMark"), run: () => void finish("mark"), on: true },
-  { id: "copy", glyph: "check", label: "复制", keys: () => "回车 或 ⌘C", run: () => void finish("copy"), on: true, strong: true },
+  { id: "copy", glyph: "copy", label: "复制", keys: () => "回车 或 ⌘C", run: () => void finish("copy"), on: true, strong: true },
 ];
 
 function Toolbar(p: { at: Point }) {
@@ -583,7 +616,16 @@ export function SnipLayer(p: { screen: Screen }) {
     const inside = q.x >= r.x && q.y >= r.y && q.x < r.x + r.w && q.y < r.y + r.h;
     return inside ? (tool() ? (tool() === "text" ? "text" : tool() === "eraser" ? "pointer" : "crosshair") : "move") : shapes().length ? "default" : "crosshair";
   };
-  const hole = () => sel() ?? hoverRect();
+  // 悬停吸附的框（本屏坐标）：只在目标真的变了时推一次弹簧；这棵子树只在出现与消失时重建，换目标只滑过去
+  const hovered: Hovered = { box: createMotion(), chip: createMotion(), shown: null };
+  const lit = computed(() => (sel() || !hoverRect() ? null : local(hoverRect()!)), {
+    equals: (a, b) => a === b || (!!a && !!b && a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h),
+  });
+  const litHere = computed(() => !!lit());
+  effect(() => {
+    const r = lit();
+    untracked(() => hoverTo(hovered, r, r ? chipAt(r, local(s.visible)) : { x: 0, y: 0 }));
+  });
   // 子树只在出现与消失时重建：冻结的画面换了才换图，打字时输入框不重建（不然每打一个字丢一次焦点）
   const frozen = computed(() => session()?.snap?.image ?? null);
   const picking = computed(() => !!picker());
@@ -608,7 +650,11 @@ export function SnipLayer(p: { screen: Screen }) {
         <Image testID="snip-frozen" src={"file://" + frozen()} style={{ position: "absolute", left: 0, top: 0, width: s.frame.w, height: s.frame.h, pointerEvents: "none" }} />
       ) : null}
       {/* 组件体只跑一次：放进表达式里，选区或吸附的框一变就重画压暗 */}
-      {hole() ? <Dim hole={local(hole()!)} w={s.frame.w} h={s.frame.h} /> : <Dim hole={null} w={s.frame.w} h={s.frame.h} />}
+      {sel() ? (
+        <Dim hole={local(sel()!)} w={s.frame.w} h={s.frame.h} />
+      ) : litHere() ? null : (
+        <Dim hole={null} w={s.frame.w} h={s.frame.h} />
+      )}
       <Canvas
         testID="snip-ink"
         accessibilityLabel={summary()}
@@ -634,13 +680,10 @@ export function SnipLayer(p: { screen: Screen }) {
       />
       {sel() ? (
         <Selection r={local(sel()!)} live={dragging()} />
-      ) : hoverRect() ? (
-        <View
-          testID="snip-hover"
-          style={{ position: "absolute", ...box(local(hoverRect()!)), borderWidth: 2, borderColor: C.mark, pointerEvents: "none" }}
-        />
+      ) : litHere() ? (
+        <HoverGlide g={hovered} w={s.frame.w} h={s.frame.h} label={lit() ? `吸附 ${lit()!.x},${lit()!.y} ${lit()!.w}×${lit()!.h}` : ""} size={pixelSize()} />
       ) : null}
-      {hole() ? <Chip id="snip-size" text={pixelSize()} at={chipAt(local(hole()!), local(s.visible))} /> : null}
+      {sel() ? <Chip id="snip-size" text={pixelSize()} at={chipAt(local(sel()!), local(s.visible))} /> : null}
       {typingAt() ? <TextBox at={local({ ...typingAt()!, w: 0, h: 0 })} /> : null}
       {sel() && !dragging() ? <Toolbar at={barAt(local(sel()!), local(s.visible))} /> : null}
       {sel() && !dragging() && menu() ? (picking(), popMenu(menu()!)) : null}
@@ -651,7 +694,6 @@ export function SnipLayer(p: { screen: Screen }) {
     </View>
   );
 }
-const box = (r: Rect) => ({ left: r.x, top: r.y, width: r.w, height: r.h });
 // 标注的摘要（画布的无障碍名）：样式名，实心加 +fill，文字与编号带上内容
 function describeShape(x: Shape): string {
   switch (x.tool) {

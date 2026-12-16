@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 pick 的拾取状态与动作（含粒度的 usefulLevels / crumbOf / showsCrumb）、ui 的「换粒度」提示、dock 的屏幕列表与拖动影子、geometry 的坐标换算、prompt 的元素名、
- *           design 的颜色与组件、Composer、Attachments 的看大图（ImageViewer，画在可见区里）、Handle 的 Pill、self 的 Origin、system 的 takeKeyboard、ui 的 notify、geometry 的 hintOnTop，NSH 的 Window、View、Text 与 focusedWindow（写批注时键盘被别的应用抢走就拿回来）。
+ *           design 的颜色与组件（高亮框滑动用 glide）、Composer、Attachments 的看大图（ImageViewer，画在可见区里）、Handle 的 Pill、self 的 Origin、system 的 takeKeyboard、ui 的 notify、geometry 的 hintOnTop，NSH 的 Window、View、Text 与 focusedWindow（写批注时键盘被别的应用抢走就拿回来）。
  * [OUTPUT]: 提供 Stages：每块显示器一扇全屏透明窗口，拾取时接指针，拖把手时只画影子；StageLayer 为单屏内容，预览直接铺用；
  *           WHISPER / whisperAt：框旁一句话的尺寸与位置（Probe 按它报位置）。
  * [POS]: Mark 的拾取层。只做本屏坐标与全局坐标的换算和绘制，判断都交给 pick.ts。
@@ -22,7 +22,7 @@ import { cleanup, computed, createAnimatedValue, createMotion, effect, platform,
 import { focusedWindow, Window } from "nsh/desktop";
 import { Composer } from "./Composer";
 import { ImageViewer, viewing } from "./Attachments";
-import { alpha, Badge, C, ease, F, M, Notice, paper, physics, R, S, SP, T, VEIL } from "./design";
+import { alpha, Badge, C, ease, F, glide, M, Notice, paper, physics, R, S, SP, T, VEIL } from "./design";
 import { ghost, LAND_MS, landing, screens, shapeOf } from "./dock";
 import { anchorNear, center, chipAt, contains, hintOnTop, intersects, OPEN, PILL, screenAt, toLocal, union, type Screen } from "./geometry";
 import { Morph, Pill } from "./Handle";
@@ -231,19 +231,13 @@ function glideTo(g: Glide, r: Rect | null, chip: Point) {
   if (!r) return;
   const box = { translateX: r.x, translateY: r.y, scaleX: Math.max(r.w, 1), scaleY: Math.max(r.h, 1) };
   const tag = { translateX: chip.x, translateY: chip.y };
-  if (!before || reduceMotion()) {
-    for (const [k, v] of Object.entries(box)) g.box[k as keyof typeof box].set(v);
-    for (const [k, v] of Object.entries(tag)) g.chip[k as keyof typeof tag].set(v);
-    if (before) {
-      g.fade.set(0.35);
-      void g.fade.timing(1, { duration: M.instant });
-    }
-    return;
+  const jump = !before || reduceMotion();
+  glide(g.box, box, jump);
+  glide(g.chip, tag, jump);
+  if (before && reduceMotion()) {
+    g.fade.set(0.35);
+    void g.fade.timing(1, { duration: M.instant });
   }
-  const spring = physics("hover");
-  const ends = (o: Record<string, number>) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, [v, v]]));
-  void g.box.play({ keyframes: ends(box), spring });
-  void g.chip.play({ keyframes: ends(tag), spring });
 }
 function Highlight(p: { g: Glide }) {
   const { translateX: x, translateY: y, scaleX: w, scaleY: h } = p.g.box;

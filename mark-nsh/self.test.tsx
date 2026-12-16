@@ -59,7 +59,7 @@ test("快捷键开始时项目面板留着，面板里的一行也能选中批�
   await app.press("back");
   await app.press("project-官网改版");
   await app.waitFor("item-2");
-  const row = centerOf(app, "library", "item-2");
+  const row = centerOf(app, "library", "text-2"); // 点这条的字（行里的图自成一个部件）
   await app.keyboard.press("mod+alt+m");
   await app.wait(100);
   expect(app.shows("library")).toBe(true);

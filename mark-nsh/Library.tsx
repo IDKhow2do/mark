@@ -5,14 +5,14 @@
  *           （文件夹页里直接粘贴：一张图自成一条）与 RootAskBox（换批注文件夹途中的询问，设置窗口也用）。
  * [POS]: 项目即文件夹的界面：列表页新建、进入、换批注文件夹（点路径或「更改…」，云盘里先提醒，原来有组时问搬不搬；见 root.ts），悬停的行与当前组的行露出复制提示词、在访达中显示（复制以前的组不动当前组）；文件夹页改名、打开文件夹、复制提示词、拍改后图、改 / 删 / 继续添加批注，
  *        拍过改后图的条目改前改后并排（没拍成的写原因），
- *        每条右边可复制原话、在访达里选中这一条的文件，
+ *        每条带它的图（细节图，没有就全貌图或概览图，点开看这条的全部图），每条右边可复制原话、在访达里选中这一条的文件，
  *        编辑批注时粘贴图片挂到这条，光标处插入「[图片 #k]」；粘贴的图是一排方形缩略图（Attachments：#k、悬停出 ×、可撤销、点开看大图）。底部一行写快捷键，齿轮打开设置窗口。列表页与文件夹页右上角都有关闭（×，同 Esc）。从审阅下拉点进来时滚到那一条并用淡朱红标出。
  *        拾取中面板不接指针、失焦不收，供批注 Mark 自己。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 import { effect, Image, keymap, Scroll, signal, Text, View, type InputRef } from "nsh";
-import { imageNo, keepAtomic, pastedOf, tokenOf } from "./attach";
-import { Attachments, hasUndo, viewing } from "./Attachments";
+import { imageNo, keepAtomic, pastedOf, picturesOf, sceneOf, tokenOf } from "./attach";
+import { Attachments, hasUndo, openViewer, viewing } from "./Attachments";
 import { Input } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { Badge, Button, C, Dot, enter, F, Label, material, Notice, paper, R, S, Separator, SP, T, ToolButton, Z } from "./design";
@@ -294,6 +294,33 @@ function BeforeAfter(p: { path: string; item: Item; after: After }) {
   );
 }
 
+// 这条指的是哪儿：细节图，没有就全貌图或概览图（框和编号画在上面）。点开看这条的全部图。
+// 拍过改后图的条目由改前改后并排代替；只有粘贴图的条目由那排缩略图代替
+const SCENE_H = 72;
+function Scene(p: { path: string; item: Item }) {
+  const ref = part("ItemRow.scene", "批注的图");
+  const shot = sceneOf(p.item)[0];
+  if (!shot) return null;
+  return (
+    <View
+      ref={ref}
+      testID={"scene-" + p.item.n}
+      role="button"
+      accessibilityLabel="看大图"
+      onPress={() => {
+        const shots = picturesOf(p.item);
+        openViewer({ path: p.path, shots, index: Math.max(0, shots.indexOf(shot)), host: "window", from: "library" });
+      }}
+      style={{ cursor: "zoom-in", paddingTop: 2 }}
+    >
+      <Image
+        src={"file://" + p.path + "/" + shot}
+        style={{ height: SCENE_H, objectFit: "contain", borderRadius: R.xs, borderWidth: 1, borderColor: C.line, backgroundColor: C.band }}
+      />
+    </View>
+  );
+}
+
 // 正在改的那条的输入框：同一时刻只有一条在改。粘贴图片在后台，回来时行可能已重建，按这里找当下的输入框
 let sayInput: InputRef | undefined;
 function ItemRow(p: { path: string; item: Item; reveal?: (y: number) => void }) {
@@ -369,6 +396,7 @@ function ItemRow(p: { path: string; item: Item; reveal?: (y: number) => void }) 
             text={editingThis() ? { get: draftText, set: (v) => draftText.set(v) } : undefined}
           />
         ) : null}
+        {p.item.after?.shot ? null : <Scene path={p.path} item={p.item} />}
         {p.item.after ? <BeforeAfter path={p.path} item={p.item} after={p.item.after} /> : null}
       </View>
       {armed() === n ? (

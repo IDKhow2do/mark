@@ -3,7 +3,7 @@
  *           导出换成只有 PNG 头的替身 fakePng，宽高是选区的像素；preview.saveAs 是「用户」在另存为窗口里选的路径）。
  * [OUTPUT]: 验证截图：⌥W 与把手按钮都能开，悬停吸附控件并露像素尺寸，单击选它、拖动框一块；方向键挪选区（⇧ 十倍）；
  *           矩形、箭头、编号、文字各画一笔，⌘Z 撤销、⇧⌘Z 重做；复制（回车）、存进当前组（⌘S）、另存为（取消留在截图里，选好才写）、钉在屏上；
- *           钉图先拿着键盘（⌘C 复制、Esc 关），右键菜单是 Mark 自己画的（复制、关掉）；截图层上右键直接钉（没选也没吸附时不动）；颜色轮换（不挑色每笔换下一个预设色、跨截图接着换、挑过的工具这次不换）；Esc 先放弃打的字，再放弃截图；没授权时不截、指去系统设置；
+ *           钉图先拿着键盘（⌘C 复制、Esc 关），右键菜单是 Mark 自己画的（复制、关掉）；截图层上右键直接钉（没选也没吸附时不动）；颜色不自动换、换色换粗细改刚画的那一笔（别的工具画的不动，一步撤销）；Esc 先放弃打的字，再放弃截图；没授权时不截、指去系统设置；
  *           工具条三区、条上只有颜色小点；二级菜单点 ⌄ 开收、换菜单、Esc 先收菜单、点画面收起照常画；各工具记各自的样式（下次截图还在）与最近颜色，导出带上（Storage "mock.render"）；
  *           新样式都画得出、都进导出；工具键 R A P T N M E 与打字时让键、提示写键；橡皮擦点哪擦哪、拖过去一串只算一步；截图并钉住选好就钉；
  *           批注这张图（按钮与 ⌘↩）：输入框锚在选区下方、带截下的图，不写字记作「见图」，位置与标识照单击选中的控件，图存成 shots/001-crop.png，
@@ -70,8 +70,8 @@ test("⌥W 开截图：悬停吸附控件露像素尺寸，单击选它、压暗
   expect(app.shows("snip-hint")).toBe(true);
   await app.hover(SURFACE); // 正中：「立即购买」
   await app.waitFor("snip-hover");
-  const h = app.layout("snip-hover")!;
-  expect({ x: h.x, y: h.y, w: h.width, h: h.height }).toEqual(BUY);
+  // 框按弹簧滑动（原生动画值），位置写在它的无障碍名里
+  expect(app.accessibility("snip-hover")?.name).toBe(`吸附 ${BUY.x},${BUY.y} ${BUY.w}×${BUY.h}`);
   expect(app.texts()).toContain("240 × 64"); // 120×32 pt，2 倍屏
   await tap(app, 960, 540);
   await app.waitFor("snip-bar");
@@ -620,35 +620,35 @@ test("右键直接钉：选好后在截图层上右键，钉在选区处；什�
   expect(app.menu()).toBe(null);
 });
 
-test("颜色轮换：不挑颜色时每画一笔换下一个预设色，下次截图接着换；自己挑了色的工具这次不换", async () => {
+test("颜色不自动换；换颜色、粗细改的是刚画的那一笔与之后的笔，别的工具画的不动，一步撤销", async () => {
   const app = await mark();
   await ready(app);
   await app.press("snip-shape");
   await sweep(app, { x: 250, y: 250 }, { x: 330, y: 300 });
   await sweep(app, { x: 350, y: 250 }, { x: 430, y: 300 });
-  await app.press("snip-arrow");
-  await sweep(app, { x: 500, y: 500 }, { x: 420, y: 360 });
-  // 箭头挑一个色：之后的箭头都是它
-  await app.press("snip-arrow-more");
+  // 不满意第二个框：换色、换粗细，它跟着变，第一个不动
+  await app.press("snip-shape-more");
   await app.waitFor("snip-menu");
   await app.press("snip-color-9");
+  await app.press("snip-size-3");
+  await app.press("snip-size-2");
+  await app.keyboard.press("escape");
+  await app.keyboard.press("mod+z"); // 撤销一步：只退回最后那次换粗细
+  await sweep(app, { x: 450, y: 250 }, { x: 530, y: 300 }); // 之后的框用新颜色
+  // 箭头换色：最后一笔是框，框不动
+  await app.press("snip-arrow-more");
+  await app.waitFor("snip-menu");
+  await app.press("snip-color-6");
   await app.keyboard.press("escape");
   await sweep(app, { x: 600, y: 500 }, { x: 520, y: 360 });
-  await sweep(app, { x: 700, y: 500 }, { x: 620, y: 360 });
   await app.keyboard.press("enter");
   await app.waitUntil(() => ops(app, "copyPng").length === 1);
-  const colors = rendered(app).map((s) => s.color);
-  const R = INK.rotation.map((i) => INK.colors[i]!);
-  expect(colors.slice(0, 3)).toEqual([R[0], R[1], R[2]]);
-  expect(colors[3]).toBe(INK.colors[9]);
-  expect(colors[4]).toBe(INK.colors[9]);
-  // 下次截图：接着往下换，挑过的箭头也重新跟着换
-  await snip2(app);
-  await frame(app, { x: 200, y: 200, w: 600, h: 400 });
-  await app.press("snip-arrow");
-  await sweep(app, { x: 500, y: 500 }, { x: 420, y: 360 });
-  await app.keyboard.press("enter");
-  await app.waitUntil(() => ops(app, "copyPng").length === 2);
-  expect(rendered(app)[0]!.color).toBe(R[3]);
+  const got = rendered(app).map((s) => [s.tool, s.color, s.size]);
+  expect(got).toEqual([
+    ["shape", INK.colors[0], 1],
+    ["shape", INK.colors[9], 3],
+    ["shape", INK.colors[9], 2],
+    ["arrow", INK.colors[6], 1],
+  ]);
 });
 
