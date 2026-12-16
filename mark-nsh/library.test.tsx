@@ -186,7 +186,7 @@ test("把手上的入口：历史打开当前组，交出去复制提示词并�
   expect(app.enabled("handoff")).toBe(false); // 空组没什么可交出去
 });
 
-test("复制即交出去：当前组合上，下一条进新组（用时才建），撤销照常；以前的组在列表行上复制，不动当前组", async () => {
+test("复制即交出去：当前组合上，下一条进新组（用时才建），拾取中交出去即退出拾取，撤销照常；以前的组在列表行上复制，不动当前组", async () => {
   const app = await open("./Preview.tsx", { platform: "macos" });
   await app.waitFor("handle");
   await app.wait(200);
@@ -205,6 +205,12 @@ test("复制即交出去：当前组合上，下一条进新组（用时才建�
   expect(fresh.args.say).toBe("进新组");
   expect(fresh.args.n).toBe(1); // 新组的第 1 条
   await app.keyboard.press("escape");
+  // 拾取中交出去：复制完就退出拾取，不用再按 Esc
+  await app.press("pick");
+  await app.waitFor("hint"); // 拾取中：屏上有手势提示
+  await handle(app, "handoff");
+  await app.waitFor("text:已复制，下一条进新组");
+  await app.waitFor("hint", { state: "gone" });
   // 撤销照常：删掉刚记下的这条
   await handle(app, "undo");
   await app.waitFor("text:撤销了第 1 条");

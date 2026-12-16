@@ -3,7 +3,7 @@
  *           ui 的面板与审阅下拉开关、prefs 的快捷键（提示里写现在的键，未设置不写）、self 的部件登记、geometry 的把手排布，design 的玻璃珠、状态按钮、提示与件数角标，
  *           NSH 的 Window、keymap、effect、signal、createMotion、LayoutAnimation。
  * [OUTPUT]: 提供 HandleWindow（常驻的把手窗口）、HandleBody（把手与按压换算，预览直接铺用）、Pill（把手本身，
- *           Stage 拿它画拖动影子，open 时是展开的样子，width 给收起途中的宽度，side 指定朝向，hop 时换朝向跳一下）、Morph（被边缘吸住时从胶囊变成细条的影子）、Tab（贴边细条，角上时贴墙的角不圆）、expanded（是否展开），holdHandle / collapseSoon（审阅下拉借用的停留计时），handOff / newGroup / toggleHistory（交出去、新建组、历史：按钮与全局快捷键共用）。
+ *           Stage 拿它画拖动影子，open 时是展开的样子，width 给收起途中的宽度，side 指定朝向，hop 时换朝向跳一下）、Morph（被边缘吸住时从胶囊变成细条的影子）、Tab（贴边细条，角上时贴墙的角不圆）、expanded（是否展开），holdHandle / collapseSoon（审阅下拉借用的停留计时），handOff / newGroup / toggleHistory（交出去（复制成功即退出拾取）、新建组、历史：按钮与全局快捷键共用）。
  * [POS]: Mark 唯一常驻屏幕的东西：一颗可拖的玻璃珠。收起时只有抓手与朱红的「标注」（角上是件数）；
  *        悬停朝有空的一侧弹开：标注、文字、截图 | 交出去、新建组、历史、撤销、审阅箭头。指针离开稍等再收起；
  *        审阅下拉开着时，指针在把手与下拉之间来回不收，两处都离开才一起收。没有系统菜单，提示是自绘的。
@@ -96,12 +96,13 @@ function tipText(key: TipKey): { label: string; keys?: string } {
   }
 }
 
-// 「交出去」复制成功后亮一下对勾
+// 「交出去」复制成功后亮一下对勾，并退出拾取：这一组交出去了，不用再按一次 Esc
 const copied = signal(false);
 export async function handOff() {
   const project = currentProject();
   if (!project?.items) return notify("还没有批注可以交出去");
   if (!(await copyPrompt(project.path))) return;
+  stop();
   copied.set(true);
   setTimeout(() => copied.set(false), M.confirm);
 }
