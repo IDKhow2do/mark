@@ -18,8 +18,6 @@ use crate::{Error, Result};
 pub const OVERVIEW_EDGE: usize = 1568;
 /// 局部细节图的长边上限（像素，原分辨率，超出就缩）。
 pub const CROP_EDGE: usize = 1024;
-/// 同一扇窗口两次选中，缩略图平均差超过它算换了画面（0–255），另起一张概览。光标闪烁、悬停高亮这类小变化在它以下。
-const SCENE_CHANGED: f64 = 10.0;
 
 fn shot(path: &Path, image: &Image) -> Shot {
     Shot { path: path.to_string_lossy().into_owned(), pixels: Size { w: image.w as f64, h: image.h as f64 } }
@@ -50,7 +48,7 @@ fn overview_size(area: &Rect) -> (usize, usize) {
     frozen::fit(area.w.round().max(1.0) as usize, area.h.round().max(1.0) as usize, OVERVIEW_EDGE)
 }
 
-/// 确认时写图。底图：bases 里画面对得上的（平均差不超过 SCENE_CHANGED，取最像的）沿用，Kept.base 为它的下标，scene 为 same；
+/// 确认时写图。底图：bases 里画面对得上的（变了的格子不超过 frozen::SCENE_CHANGED，取最像的）沿用，Kept.base 为它的下标，scene 为 same；
 /// 都对不上就把这次的画面写到 base_dest，另起一张概览（new）。同一扇窗口换了页面再回来，就落回原来那张。
 /// 自己的全貌图（画上这一条的 marks）：没给底图，或对上的那张 crowded 时写。
 /// 局部图：给了 crop_dest 才写，原分辨率、长边 ≤ CROP_EDGE；切出来是一片纯色（框在空白处）时改切它周围 LOCATE 大小并画上框。
@@ -64,7 +62,7 @@ pub fn keep(still: platform::Still, spec: &Keep) -> Result<Kept> {
     for (i, b) in spec.bases.iter().enumerate() {
         let Ok(before) = platform::read_png(Path::new(&b.path)) else { continue };
         let d = frozen::scene_diff(&before, &window);
-        if d <= SCENE_CHANGED && best.is_none_or(|(_, bd)| d < bd) {
+        if d <= frozen::SCENE_CHANGED && best.is_none_or(|(_, bd)| d < bd) {
             best = Some((i, d));
         }
     }

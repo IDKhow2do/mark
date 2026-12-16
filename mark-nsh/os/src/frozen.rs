@@ -1,7 +1,7 @@
 // [INPUT]: 依赖 types 的 Rect；平台模块提供的 Still（选中那一刻冻结的一整屏）。
 // [OUTPUT]: 提供 hold / take / forget（冻结现场的暂存，按编号），place（全局范围换成图上像素），fit（缩到长边不超过给定值），
 //           Image / Canvas（RGBA 图与画布）、Mark 与 draw_marks（细朱红框、点下处的圈、箭头与编号牌）、place_labels（编号牌放哪）、
-//           scene_diff（两张图差多少）、flat（是不是一片纯色），以及 crop_rgba、shrink_rgba。
+//           scene_diff 与 SCENE_CHANGED（两张图变了的格子占几成、超过多少算换了画面）、flat（是不是一片纯色），以及 crop_rgba、shrink_rgba。
 // [POS]: mark-os 里截图的跨平台部分。截图在选中那一刻就冻结（此后焦点怎么变都不影响），确认时才切图落盘，放弃就丢。
 //        编号牌放在框外左上方，放不下才换边或放进框里，牌与牌不互相压。取屏与编码 PNG 归平台模块，写哪几张图归 shots；
 //        这里只管暂存与像素运算，纯 Rust，单测覆盖。
@@ -332,14 +332,24 @@ impl Canvas<'_> {
     }
 }
 
-/// 两张图看起来差多少：都缩到 24×24，逐点 RGB 平均差（0–255）。判断同一扇窗口前后两次选中时画面是不是变了。
+/// 两张图看起来差多少：都缩到 48×48 格，RGB 平均差超过 CELL_CHANGED 的格子占几成（0–1）。判断同一扇窗口前后两次选中时画面是不是变了。
+/// 不用整张的平均差：浅色界面换一页（一页字换成一页图标），缩小后都是浅灰，左边栏又不变，平均差很小（实测 5，同页约 2），
+/// 数变了的格子才分得开（实测换页 25%，同页带框也不到 5%）。
 pub fn scene_diff(a: &Image, b: &Image) -> f64 {
-    const SIDE: usize = 24;
+    const SIDE: usize = 48;
+    const CELL_CHANGED: u32 = 12;
     let ta = shrink_rgba(&a.px, a.w, a.h, SIDE, SIDE);
     let tb = shrink_rgba(&b.px, b.w, b.h, SIDE, SIDE);
-    let sum: u64 = ta.chunks(4).zip(tb.chunks(4)).map(|(p, q)| (0..3).map(|k| u64::from(p[k].abs_diff(q[k]))).sum::<u64>()).sum();
-    sum as f64 / (SIDE * SIDE * 3) as f64
+    let changed = ta
+        .chunks(4)
+        .zip(tb.chunks(4))
+        .filter(|(p, q)| (0..3).map(|k| u32::from(p[k].abs_diff(q[k]))).sum::<u32>() > 3 * CELL_CHANGED)
+        .count();
+    changed as f64 / (SIDE * SIDE) as f64
 }
+/// scene_diff 超过它算换了画面（变了的格子占一成以上），另起一张概览。光标闪烁、悬停高亮、一行选中这类小变化在它以下；
+/// 滚动、换页、换标签都在它以上（框按屏幕位置画，滚过了旧框就对不上）。
+pub const SCENE_CHANGED: f64 = 0.10;
 
 /// 一片纯色：每个通道的标准差都不到 FLAT（0–255）。框在工具栏空位、空白处时切出来就是这样，单看它认不出在哪。
 const FLAT: f64 = 2.0;
@@ -503,7 +513,42 @@ mod tests {
         let mut b = image(100, 60);
         assert_eq!(scene_diff(&a, &b), 0.0);
         b.canvas().fill(0, 0, 100, 30, WHITE);
-        assert!(scene_diff(&a, &b) > 40.0);
+        assert!(scene_diff(&a, &b) > SCENE_CHANGED);
+    }
+
+    // 浅色界面：左边栏不变，右边一页字换成一页图标。两页缩小后都是浅灰，整张平均差很小，仍要算换了画面
+    fn light_page(icons: bool) -> Image {
+        let (w, h) = (1180, 780);
+        let mut img = image(w, h);
+        let mut c = img.canvas();
+        c.fill(240, 0, w as i64, h as i64, WHITE);
+        if icons {
+            for row in 0..4 {
+                for col in 0..7 {
+                    let (x, y) = (300 + col * 110, 250 + row * 140);
+                    c.fill(x, y, x + 60, y + 6, [0x30; 3]);
+                    c.fill(x, y + 40, x + 60, y + 46, [0x30; 3]);
+                    c.fill(x + 10, y + 70, x + 50, y + 76, [0x60; 3]);
+                }
+            }
+        } else {
+            for row in 0..11 {
+                let y = 250 + row * 41;
+                c.fill(300, y, 1000, y + 4, [0x30; 3]);
+                c.fill(300, y + 18, 1100, y + 21, [0x90; 3]);
+            }
+        }
+        img
+    }
+
+    #[test]
+    fn a_light_page_swapped_for_another_is_a_new_scene_but_a_hovered_row_is_not() {
+        let list = light_page(false);
+        let grid = light_page(true);
+        assert!(scene_diff(&list, &grid) > SCENE_CHANGED, "换了一页：{}", scene_diff(&list, &grid));
+        let mut hovered = light_page(false);
+        hovered.canvas().fill(280, 290, 1140, 328, [0xe8; 3]); // 悬停高亮一行
+        assert!(scene_diff(&list, &hovered) <= SCENE_CHANGED, "只高亮一行：{}", scene_diff(&list, &hovered));
     }
 
     #[test]
