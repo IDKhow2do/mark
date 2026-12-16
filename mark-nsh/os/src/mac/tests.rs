@@ -219,7 +219,12 @@ fn freeze_then_keep_writes_base_crop_and_overview() {
     assert_eq!(kept.scene, "new");
     assert_eq!(kept.shots.len(), 1, "{kept:?}");
     assert!(kept.shots[0].path.ends_with("007-crop.png"));
-    assert_eq!(kept.shots[0].pixels.w, (200.0 * main.scale).round(), "{kept:?}");
+    if kept.shots[0].pixels.w != (200.0 * main.scale).round() {
+        // 屏上这一块是纯色（CI 的空桌面）：改切它周围 400×300，框画在正中，左边线外侧一像素是朱红
+        assert_eq!(kept.shots[0].pixels.w, (400.0 * main.scale).round(), "{kept:?}");
+        let (x, y) = ((100.0 * main.scale) as usize - 1, (150.0 * main.scale) as usize);
+        assert_eq!(pixel_of(std::path::Path::new(&kept.shots[0].path), x, y).2, crate::frozen::VERMILION);
+    }
     let (bw, bh, _) = pixel_of(std::path::Path::new(&path("base-1.png")), 0, 0);
     assert_eq!((bw, bh), (800, 500));
     // 要全貌图时：带细朱红框，框左边线外侧一像素是朱红，框里不压
