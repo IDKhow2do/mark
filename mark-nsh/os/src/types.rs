@@ -223,9 +223,9 @@ pub struct CaptureOptions {
 
 /// keepFrozen 的入参：从选中那一刻冻结的整屏里切出要留的图。全部为全局逻辑点，dest 为绝对路径的 .png。
 /// context：目标窗口（没有窗口为整屏）；marks：这一条在图上画什么（与概览图上的一样：框、点下处的圈、挪动的箭头，编号牌如 "3"、"3a"）。
-/// base_dest：这扇窗口的底图（概览图 overview-<k>.png 由它加上各条的框画成）：还没有就写下（1× 逻辑点大小，长边 ≤ 1568），
-///            有就拿这次的画面比一比，看窗口是不是变了。
-/// context_dest：这一条自己的全貌图（带框），只在画面和底图不同、没有底图，或 force_context（框嵌套、重叠得厉害）时写。
+/// bases：这扇窗口已有的底图（概览图 overview-<k>.png 由它加上各条的框画成），拿这次的画面挨个比，对上就沿用。
+/// base_dest：都对不上（窗口换了页面）时把这次的画面写成新底图（1× 逻辑点大小，长边 ≤ 1568），另起一张概览。
+/// context_dest：这一条自己的全貌图（带框），只在没给底图，或对上的那张 crowded（框嵌套、重叠得厉害）时写。
 /// crop_dest：局部细节图，原分辨率、长边 ≤ 1024；不给就不写（选中的范围大时不需要）。
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "nsh", derive(JsObject))]
@@ -244,16 +244,28 @@ pub struct Keep {
     #[cfg_attr(feature = "nsh", prop(skip_none))]
     pub base_dest: Option<String>,
     #[serde(default)]
-    pub force_context: bool,
+    pub bases: Vec<Base>,
 }
 
-/// keepFrozen 的结果：写下的图，与这次画面和窗口底图的关系（new：刚写下底图；same：和底图一样；differs：窗口变了；
+/// 一张已有的窗口底图：路径，与这一条的框落在它的概览上会不会和别的框挤在一起。
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(JsObject))]
+pub struct Base {
+    pub path: String,
+    #[serde(default)]
+    pub crowded: bool,
+}
+
+/// keepFrozen 的结果：写下的图，与这次画面和窗口底图的关系（new：对不上已有的，刚写下新底图；same：和 bases[base] 一样；
 /// none：没给底图）。
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "nsh", derive(JsObject))]
 pub struct Kept {
     pub shots: Vec<Shot>,
     pub scene: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "nsh", prop(skip_none))]
+    pub base: Option<u32>,
 }
 
 /// 概览图上的一条：范围（全局 pt）、编号牌上的字、是不是点下处（画圈）、「挪到这里」的终点。
@@ -442,7 +454,7 @@ pub struct Item {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "nsh", prop(skip_none))]
     pub inside: Option<Vec<Element>>,
-    /// 画在哪张概览图上：shots/overview-<k>.png，与它的窗口底图覆盖的全局范围。同一扇窗口的几条共用一张。
+    /// 画在哪张概览图上：shots/overview-<k>.png，与它的窗口底图覆盖的全局范围。同一扇窗口同一画面的几条共用一张。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "nsh", prop(skip_none))]
     pub overview: Option<OverviewRef>,

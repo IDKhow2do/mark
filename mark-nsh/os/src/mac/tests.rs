@@ -224,7 +224,9 @@ fn freeze_then_keep_writes_base_crop_and_overview() {
     assert_eq!((bw, bh), (800, 500));
     // 要全貌图时：带细朱红框，框左边线外侧一像素是朱红，框里不压
     let id = crate::freeze(at, false).expect("冻结");
-    let kept = crate::keep_frozen(id, crate::types::Keep { force_context: true, crop_dest: None, ..spec.clone() }).expect("落盘");
+    let crowded = vec![crate::types::Base { path: path("base-1.png"), crowded: true }];
+    let kept = crate::keep_frozen(id, crate::types::Keep { bases: crowded, crop_dest: None, ..spec.clone() }).expect("落盘");
+    assert_eq!((kept.scene.as_str(), kept.base), ("same", Some(0)), "{kept:?}");
     assert!(kept.shots.len() == 1 && kept.shots[0].path.ends_with("007-context.png"), "{kept:?}");
     let (x, y) = ((mark.x - context.x) as usize - 1, (mark.y - context.y + mark.h / 2.0) as usize);
     assert_eq!(pixel_of(std::path::Path::new(&kept.shots[0].path), x, y).2, crate::frozen::VERMILION);

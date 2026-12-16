@@ -103,7 +103,7 @@ pub fn freeze(at: Point, include_self: bool) -> Result<u32> {
     Ok(frozen::hold(platform::freeze(at, include_self)?))
 }
 
-/// 确认时从编号 id 的冻结整屏写图（见 shots::keep）：窗口底图（没有才写）、必要时带框的全貌图、小范围的局部图；之后释放它。
+/// 确认时从编号 id 的冻结整屏写图（见 shots::keep）：画面对不上已有底图才写新底图、必要时带框的全貌图、小范围的局部图；之后释放它。
 /// 路径都要是绝对路径的 .png。编号已丢（放弃或过期）时报错。
 pub fn keep_frozen(id: u32, spec: Keep) -> Result<Kept> {
     for dest in [&spec.crop_dest, &spec.context_dest, &spec.base_dest].into_iter().flatten() {

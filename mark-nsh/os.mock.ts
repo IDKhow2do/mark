@@ -19,7 +19,7 @@ export type MockOptions = {
   permissions?: Partial<Permissions>;
   selection?: TextRead | null; // 前台应用当前选中的文字
   clipboardImage?: () => { w: number; h: number } | null; // 剪贴板里的图片（像素尺寸）；没有为 null
-  changedScene?: boolean; // 再次选中同一扇窗口时当画面变了（这条另写全貌图）
+  pages?: string[]; // 第 i 次确认时示例窗口显示的页面（默认都是 "a"）；底图记下当时的页面，同页才算画面对得上
   // 按住说话：听到的话（每读一次多出一个字，停下时给全）；error 时开始听即失败（如没授权）
   speech?: { words: string } | { error: string };
   legacyRoot?: boolean; // 项目还在旧版的默认根目录 ~/Documents/Mark：启动时搬到 ~/Mark
@@ -131,7 +131,8 @@ export function createMockOS(options: MockOptions = {}): MockOS {
   let pointer: Point = { x: screen.x + screen.w / 2, y: screen.y + screen.h / 2 };
   // 冻结的整屏：只记编号，切图时按范围算出像素尺寸
   const held = new Set<number>();
-  const bases = new Set<string>(); // 写下过的窗口底图
+  const bases = new Map<string, string>(); // 写下过的窗口底图 → 当时的页面
+  let kept = 0; // 第几次确认写图
   let nextFrozen = 1;
   let key: PushKey = { held: false, alone: false };
   let keyIs: TalkKey = "control";
@@ -366,14 +367,16 @@ export function createMockOS(options: MockOptions = {}): MockOS {
         const k = Math.min(scale, max / Math.max(r.w, r.h));
         return { w: Math.round(r.w * k), h: Math.round(r.h * k) };
       };
-      // 底图：没有就写下；有就当画面没变（options.changedScene 时当窗口变了）
-      const scene = !spec.baseDest ? "none" : !bases.has(spec.baseDest) ? "new" : options.changedScene ? "differs" : "same";
-      if (spec.baseDest) bases.add(spec.baseDest);
+      // 底图：bases 里同一页面的沿用；都不是就写下 baseDest，记下这次的页面
+      const page = options.pages?.[kept++] ?? options.pages?.at(-1) ?? "a";
+      const hit = spec.bases.findIndex((b) => bases.get(b.path) === page);
+      const scene = hit >= 0 ? "same" : spec.baseDest ? "new" : "none";
+      if (scene === "new") bases.set(spec.baseDest!, page);
       const shots: Shot[] = [];
-      if (spec.contextDest && (spec.forceContext || scene === "differs" || scene === "none"))
+      if (spec.contextDest && (spec.bases[hit]?.crowded || scene === "none"))
         shots.push({ path: spec.contextDest, pixels: px(spec.context, 1, 1568) });
       if (spec.cropDest) shots.push({ path: spec.cropDest, pixels: px(spec.crop, display.scale, 1024) });
-      return { shots, scene };
+      return hit >= 0 ? { shots, scene, base: hit } : { shots, scene };
     },
     // 拍改后图：示例窗口还开着（没挪过）就按改前图的范围出图，像素按 2×；关了为 null
     reshoot(spec) {

@@ -1,7 +1,7 @@
 // [INPUT]: 依赖 types 的 Rect；平台模块提供的 Still（选中那一刻冻结的一整屏）。
 // [OUTPUT]: 提供 hold / take / forget（冻结现场的暂存，按编号），place（全局范围换成图上像素），fit（缩到长边不超过给定值），
 //           Image / Canvas（RGBA 图与画布）、Mark 与 draw_marks（细朱红框、点下处的圈、箭头与编号牌）、place_labels（编号牌放哪）、
-//           scene_diff（两张图差多少），以及 crop_rgba、shrink_rgba。
+//           scene_diff（两张图差多少）、flat（是不是一片纯色），以及 crop_rgba、shrink_rgba。
 // [POS]: mark-os 里截图的跨平台部分。截图在选中那一刻就冻结（此后焦点怎么变都不影响），确认时才切图落盘，放弃就丢。
 //        编号牌放在框外左上方，放不下才换边或放进框里，牌与牌不互相压。取屏与编码 PNG 归平台模块，写哪几张图归 shots；
 //        这里只管暂存与像素运算，纯 Rust，单测覆盖。
@@ -341,6 +341,22 @@ pub fn scene_diff(a: &Image, b: &Image) -> f64 {
     sum as f64 / (SIDE * SIDE * 3) as f64
 }
 
+/// 一片纯色：每个通道的标准差都不到 FLAT（0–255）。框在工具栏空位、空白处时切出来就是这样，单看它认不出在哪。
+const FLAT: f64 = 2.0;
+pub fn flat(image: &Image) -> bool {
+    let n = (image.w * image.h).max(1) as f64;
+    (0..3).all(|k| {
+        let (mut sum, mut sq) = (0.0, 0.0);
+        for p in image.px.chunks(4) {
+            let v = f64::from(p[k]);
+            sum += v;
+            sq += v * v;
+        }
+        let mean = sum / n;
+        (sq / n - mean * mean).max(0.0).sqrt() < FLAT
+    })
+}
+
 // ============================================================================
 //  纯像素的切图与缩小：Windows 的截图是内存里的像素，用这两个；macOS 交给 CoreGraphics
 // ============================================================================
@@ -488,6 +504,14 @@ mod tests {
         assert_eq!(scene_diff(&a, &b), 0.0);
         b.canvas().fill(0, 0, 100, 30, WHITE);
         assert!(scene_diff(&a, &b) > 40.0);
+    }
+
+    #[test]
+    fn flat_tells_blank_from_content() {
+        let mut a = image(40, 20);
+        assert!(flat(&a));
+        a.canvas().fill(5, 5, 15, 9, WHITE);
+        assert!(!flat(&a));
     }
 
     #[test]

@@ -138,6 +138,21 @@ test("输入框贴着目标，屏幕边缘处夹回来", () => {
   expect(anchorNear(low, tall, v, 260).y).toBe(600 - 10 - 200);
 });
 
+test("输入框越打越高：始终在同一边，位置不跳", () => {
+  const v = RETINA.visible;
+  // 整扇窗口当目标，上下都放不下八行，下面放得下一行（实机：字多了就跳到框里右下角）
+  const win = { x: 260, y: 60, w: 1190, h: 700 };
+  const room = 86 + 160;
+  let was: { x: number; y: number } | undefined;
+  for (let h = 86; h <= room; h += 20) {
+    const at = anchorNear(win, { w: 340, h }, v, room, 86);
+    expect(at.x).toBe(260);
+    if (was) expect(Math.abs(at.y - was.y)).toBeLessThanOrEqual(20);
+    expect(at.y + h).toBeGreaterThan(win.y + win.h); // 底边一直在窗口下面：没进框里
+    was = at;
+  }
+});
+
 test("元素名小签：上方优先，占满屏的窗口贴在里面，不落到程序坞下", () => {
   const v = RETINA.visible; // y 25..900
   const size = { w: 300, h: 24 };

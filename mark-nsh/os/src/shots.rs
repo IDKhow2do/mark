@@ -1,9 +1,10 @@
 // [INPUT]: 依赖 frozen 的暂存、像素换算、画框与比对，平台模块的 covered / pixels / region / write_png / read_png，types 的 Keep、Kept、Overview。
-// [OUTPUT]: 提供 keep（确认时从冻结的整屏写出这一条要留的图：窗口底图、必要时自己的全貌图、小范围的局部图）、
+// [OUTPUT]: 提供 keep（确认时从冻结的整屏写出这一条要留的图：按画面挑底图或另写一张、必要时自己的全貌图、小范围的局部图）、
 //           render（用窗口底图加各条的框画概览图 overview-<k>.png）、reshoot（改完后找回那扇窗口拍改后图 NNN-after.png）、
 //           moved（改前那一块跟着窗口挪到现在的位置）。
-// [POS]: mark-os 里交给 Agent 的图怎么出。原则是省 Agent 的看图开销：同一扇窗口的多条批注画在一张概览图上（1× 逻辑点，
-//        长边 ≤ 1568），细节图只给小范围，自己的全貌图只在窗口变了或框挤在一起时给。取像素归平台模块，这里跨平台。
+// [POS]: mark-os 里交给 Agent 的图怎么出。原则是省 Agent 的看图开销：同一扇窗口同一画面的多条批注画在一张概览图上（1× 逻辑点，
+//        长边 ≤ 1568），窗口换了页面另起一张；细节图只给小范围，纯色的改给带框的周边；自己的全貌图只在框挤在一起时给。
+//        取像素归平台模块，这里跨平台。
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
 use std::path::Path;
@@ -17,7 +18,7 @@ use crate::{Error, Result};
 pub const OVERVIEW_EDGE: usize = 1568;
 /// 局部细节图的长边上限（像素，原分辨率，超出就缩）。
 pub const CROP_EDGE: usize = 1024;
-/// 同一扇窗口两次选中，缩略图平均差超过它算窗口变了（0–255）。光标闪烁、悬停高亮这类小变化在它以下。
+/// 同一扇窗口两次选中，缩略图平均差超过它算换了画面（0–255），另起一张概览。光标闪烁、悬停高亮这类小变化在它以下。
 const SCENE_CHANGED: f64 = 10.0;
 
 fn shot(path: &Path, image: &Image) -> Shot {
@@ -49,27 +50,35 @@ fn overview_size(area: &Rect) -> (usize, usize) {
     frozen::fit(area.w.round().max(1.0) as usize, area.h.round().max(1.0) as usize, OVERVIEW_EDGE)
 }
 
-/// 确认时写图。底图：没有就写下（new），有就比一比（same / differs）。自己的全貌图（画上这一条的 marks）：窗口变了、没给底图或 force_context 时写。
-/// 局部图：给了 crop_dest 才写，原分辨率、长边 ≤ CROP_EDGE。返回写下的图（全貌在前）与画面和底图的关系。
+/// 确认时写图。底图：bases 里画面对得上的（平均差不超过 SCENE_CHANGED，取最像的）沿用，Kept.base 为它的下标，scene 为 same；
+/// 都对不上就把这次的画面写到 base_dest，另起一张概览（new）。同一扇窗口换了页面再回来，就落回原来那张。
+/// 自己的全貌图（画上这一条的 marks）：没给底图，或对上的那张 crowded 时写。
+/// 局部图：给了 crop_dest 才写，原分辨率、长边 ≤ CROP_EDGE；切出来是一片纯色（框在空白处）时改切它周围 LOCATE 大小并画上框。
+/// 返回写下的图（全貌在前）与画面和底图的关系。
 pub fn keep(still: platform::Still, spec: &Keep) -> Result<Kept> {
     let covered = platform::covered(&still);
     let area = spec.context.intersect(&covered).unwrap_or(covered);
     let (w, h) = overview_size(&area);
     let window = platform::region(&still, area, w, h)?;
-    let scene = match spec.base_dest.as_deref().map(Path::new) {
-        None => "none",
-        Some(base) if base.is_file() => {
-            let before = platform::read_png(base)?;
-            if frozen::scene_diff(&before, &window) > SCENE_CHANGED { "differs" } else { "same" }
+    let mut best: Option<(usize, f64)> = None;
+    for (i, b) in spec.bases.iter().enumerate() {
+        let Ok(before) = platform::read_png(Path::new(&b.path)) else { continue };
+        let d = frozen::scene_diff(&before, &window);
+        if d <= SCENE_CHANGED && best.is_none_or(|(_, bd)| d < bd) {
+            best = Some((i, d));
         }
-        Some(base) => {
-            platform::write_png(&window, base)?;
-            "new"
+    }
+    let (scene, base, crowded) = match (best, spec.base_dest.as_deref()) {
+        (Some((i, _)), _) => ("same", Some(i as u32), spec.bases[i].crowded),
+        (None, Some(dest)) => {
+            platform::write_png(&window, Path::new(dest))?;
+            ("new", None, false)
         }
+        (None, None) => ("none", None, false),
     };
     let mut shots = Vec::new();
     if let Some(dest) = spec.context_dest.as_deref().map(Path::new)
-        && (spec.force_context || matches!(scene, "differs" | "none"))
+        && (crowded || scene == "none")
     {
         let mut context = Image { w: window.w, h: window.h, px: window.px.clone() };
         frozen::draw_marks(&mut context.canvas(), &to_marks(&spec.marks, &area, w, h));
@@ -79,13 +88,35 @@ pub fn keep(still: platform::Still, spec: &Keep) -> Result<Kept> {
     if let Some(dest) = spec.crop_dest.as_deref().map(Path::new)
         && let Some(crop) = spec.crop.intersect(&covered)
     {
-        let px = frozen::place(&crop, &covered, platform::pixels(&still)).ok_or_else(|| Error::new("局部范围为空"))?;
-        let (cw, ch) = frozen::fit(px.w, px.h, CROP_EDGE);
-        let image = platform::region(&still, crop, cw, ch)?;
+        let mut image = cut(&still, &covered, crop)?;
+        if frozen::flat(&image) {
+            let near = locate(&crop, &covered);
+            image = cut(&still, &covered, near)?;
+            let marks = to_marks(&spec.marks, &near, image.w, image.h);
+            frozen::draw_marks(&mut image.canvas(), &marks);
+        }
         platform::write_png(&image, dest)?;
         shots.push(shot(dest, &image));
     }
-    Ok(Kept { shots, scene: scene.into() })
+    Ok(Kept { shots, scene: scene.into(), base })
+}
+
+/// 局部图切成纯色时改切的范围：以它为中心至少这么大（pt），和点的局部图一样。
+const LOCATE: (f64, f64) = (400.0, 300.0);
+
+/// 原分辨率切出 r（长边 ≤ CROP_EDGE）。
+fn cut(still: &platform::Still, covered: &Rect, r: Rect) -> Result<Image> {
+    let px = frozen::place(&r, covered, platform::pixels(still)).ok_or_else(|| Error::new("局部范围为空"))?;
+    let (cw, ch) = frozen::fit(px.w, px.h, CROP_EDGE);
+    platform::region(still, r, cw, ch)
+}
+
+/// r 周围至少 LOCATE 大小的一块，挪进 covered 里（covered 更小就是 covered）。
+fn locate(r: &Rect, covered: &Rect) -> Rect {
+    let (w, h) = (r.w.max(LOCATE.0).min(covered.w), r.h.max(LOCATE.1).min(covered.h));
+    let x = (r.x + r.w / 2.0 - w / 2.0).clamp(covered.x, covered.x + covered.w - w);
+    let y = (r.y + r.h / 2.0 - h / 2.0).clamp(covered.y, covered.y + covered.h - h);
+    Rect { x, y, w, h }
 }
 
 /// 概览图：读窗口底图，按各条的范围画细朱红框（点下处画圈、挪动画箭头）与编号牌，写到 dest。
@@ -139,6 +170,17 @@ mod tests {
         assert_eq!(moved(&r(450.0, 100.0, 100.0, 40.0), &r(100.0, 100.0, 500.0, 300.0), &r(100.0, 100.0, 400.0, 300.0)), Some(r(450.0, 100.0, 50.0, 40.0)));
         // 窗口小到那一块全在外面
         assert_eq!(moved(&r(450.0, 100.0, 50.0, 40.0), &r(100.0, 100.0, 500.0, 300.0), &r(100.0, 100.0, 200.0, 200.0)), None);
+    }
+
+    #[test]
+    fn a_blank_crop_widens_to_its_surroundings_inside_the_screen() {
+        let screen = r(0.0, 0.0, 1728.0, 1117.0);
+        // 工具栏空位 98×41：以它为中心放大到 400×300
+        assert_eq!(locate(&r(700.0, 300.0, 98.0, 41.0), &screen), r(549.0, 170.5, 400.0, 300.0));
+        // 贴着屏幕角：挪回屏幕里，不出界
+        assert_eq!(locate(&r(5.0, 5.0, 20.0, 20.0), &screen), r(0.0, 0.0, 400.0, 300.0));
+        // 本来就大于 400×300 的不变
+        assert_eq!(locate(&r(10.0, 10.0, 500.0, 320.0), &screen), r(10.0, 10.0, 500.0, 320.0));
     }
 
     #[test]

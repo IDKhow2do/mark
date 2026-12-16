@@ -14,7 +14,7 @@ Platforms: macOS 14+ (daily use) and Windows 11 (in testing).
 
 ## Download
 
-[Releases](../../releases): tagged versions (`v0.4.001` …) are stable; **nightly** is rebuilt on every push to `main`.
+[Releases](../../releases): tagged versions (`v0.4.002` …) are stable; **nightly** is rebuilt on every push to `main`.
 
 - **Windows 11:** download `Mark-windows-x64.zip`, unzip, run `Mark.exe`. SmartScreen may warn the first time: More info → Run anyway. No extra permission needed.
 - **macOS 14+:** download `Mark-macos-unsigned.zip`, unzip, move `Mark.app` to Applications. It is not notarized, so the first launch is blocked: open System Settings → Privacy & Security and click **Open Anyway** (or run `xattr -dr com.apple.quarantine /Applications/Mark.app`). Then grant Accessibility and Screen Recording when Mark asks. Each new download of an unsigned build may ask for those two permissions again; build locally (below) for a signed app that keeps them.

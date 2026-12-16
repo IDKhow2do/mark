@@ -245,18 +245,20 @@ export function hintOnTop(visible: Rect, busy: (Rect | undefined)[], band: numbe
 }
 
 // 先放框的下边外侧，左缘对齐框；下面放不下就放上边外侧（底边贴着框，长高时往上长）；
-// 上下都放不下（框几乎和屏一样高）就放进框里、靠右下角。room 是输入框最高时的高度：先按它选边，打字长高时不换边；
-// 按它哪边都放不下时，再按现在的高度选（长高时夹在屏内）。
-export function anchorNear(target: Rect, size: { w: number; h: number }, visible: Rect, room = size.h): Point {
+// 上下都放不下（框几乎和屏一样高）就放进框里、靠右下角。选边只看 room（最高时的高度）与 least（一行时的高度），
+// 不看现在的高度：打字长高时不换边、不跳。按 room 哪边都放不下时，取 least 放得下且空得多的一边，长高时夹在屏内慢慢挪
+export function anchorNear(target: Rect, size: { w: number; h: number }, visible: Rect, room = size.h, least = Math.min(size.h, room)): Point {
   const gap = 10;
   const top = visible.y + MARGIN,
     bottom = visible.y + visible.h - MARGIN;
-  const below = (h: number) => target.y + target.h + gap + h <= bottom;
-  const above = (h: number) => target.y - gap - h >= top;
+  const below = bottom - (target.y + target.h + gap);
+  const above = target.y - gap - top;
+  const side =
+    below >= room ? "below" : above >= room ? "above" : Math.max(below, above) >= least ? (below >= above ? "below" : "above") : "inside";
   let x = target.x,
     y: number;
-  if (below(room) || (!above(room) && below(size.h))) y = target.y + target.h + gap;
-  else if (above(room) || above(size.h)) y = target.y - gap - size.h;
+  if (side === "below") y = target.y + target.h + gap;
+  else if (side === "above") y = target.y - gap - size.h;
   else {
     const inset = 16;
     x = Math.min(target.x + target.w, visible.x + visible.w) - inset - size.w;

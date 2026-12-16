@@ -30,7 +30,7 @@ const textHeight = signal<number>(COMPOSER.line);
 const showsImages = (d: Draft) => !!d.picture || !!d.images?.length || (!!d.saved && hasUndo(d.saved.path, d.saved.n));
 const extra = (d: Draft) => (d.kind === "text" ? COMPOSER.quote : 0) + (showsImages(d) ? Z.thumb + SP.s8 : 0);
 const inputHeight = (h: number) => Math.min(Math.max(h, COMPOSER.line), COMPOSER.line * COMPOSER.lines) + 10;
-// 现在的尺寸与最高时的高度（按最高时选放在框的哪一边，长高时不换边）
+// 现在的尺寸与最高时的高度（按最高与一行时的高度选放在框的哪一边，长高时不换边）
 export const composerSize = (d: Draft, text = textHeight()) => ({ w: COMPOSER.w, h: COMPOSER.h - 30 + inputHeight(text) + extra(d) });
 const tallest = (d: Draft) => COMPOSER.h - 30 + inputHeight(Infinity) + extra(d);
 
@@ -40,7 +40,7 @@ export function Composer(p: { screen: Screen }) {
   let input: InputRef | undefined;
   textHeight.set(COMPOSER.line);
   const size = () => composerSize(d());
-  const at = () => toLocal({ ...anchorNear(d().rect, size(), p.screen.visible, tallest(d())), ...size() }, p.screen);
+  const at = () => toLocal({ ...anchorNear(d().rect, size(), p.screen.visible, tallest(d()), composerSize(d(), 0).h), ...size() }, p.screen);
   // 从目标一侧浮出：在目标下方就从上往下落 4pt，同时由 0.97 放大到 1
   const motion = enter(d().rect.y > at().y ? 4 : -4, 0.97);
   return (

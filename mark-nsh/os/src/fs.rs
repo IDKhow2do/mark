@@ -576,7 +576,7 @@ fn element_text(e: &Element) -> String {
     s
 }
 
-/// 一张图在条目里的说法：细节、自己的全貌（窗口和概览里的不一样，或框挤在一起）、粘贴的图、改后。
+/// 一张图在条目里的说法：细节、自己的全貌（框挤在一起）、粘贴的图、改后。
 fn shot_name(shot: &str) -> &'static str {
     let file = shot.rsplit(['/', '\\']).next().unwrap_or(shot);
     let stem = file.strip_suffix(".png").unwrap_or(file);
@@ -619,7 +619,7 @@ pub fn render_markdown(name: &str, items: &[Item], broken: &[String], source: Op
     let mut md = String::new();
     let _ = writeln!(md, "# {name}\n");
     let _ = writeln!(md, "Mark 批注，共 {} 条。编号与 items/NNN.json 一致，删掉的编号不再使用。", items.len());
-    let _ = writeln!(md, "先看概览图：同一扇窗口的几条画在一张上，朱红框旁的编号就是条目编号（3a、3b 是第 3 条合成的几个元素，箭头是「挪到这里」）；条目注明细节图时再打开。");
+    let _ = writeln!(md, "先看概览图：同一扇窗口同一画面的几条画在一张上，朱红框旁的编号就是条目编号（3a、3b 是第 3 条合成的几个元素，箭头是「挪到这里」）；条目注明细节图时再打开。");
     let _ = writeln!(md, "图片路径相对本文件。");
     let mut apps: Vec<String> = Vec::new();
     for app in items.iter().filter_map(|i| i.target.as_ref()?.app.as_ref()) {

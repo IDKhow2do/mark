@@ -39,9 +39,11 @@ export type Target = {
 export type Shot = { path: string; pixels: { w: number; h: number } };
 // 截图截下的一整块屏：覆盖的全局范围、每 pt 几个像素、原分辨率的图与缩小的打码底图（绝对路径的 PNG），打码底图每 pt 几个像素
 export type Snap = { frame: Rect; scale: number; image: string; blur: string; blurScale: number };
-// 确认时从冻结的整屏写图。context 为窗口范围（底图与全貌图都切它，1× 逻辑点、长边 ≤ 1568）；baseDest 为这扇窗口的底图：
-// 没有就写下，有就比一比画面变了没有。contextDest 为这条自己的全貌图（画上 marks：与概览图上这一条的框、圈、箭头与编号牌一样），
-// 只在窗口变了、没给底图或 forceContext 时写；cropDest 为细节图（原分辨率、长边 ≤ 1024），不给就不写。路径都是绝对路径的 .png
+// 确认时从冻结的整屏写图。context 为窗口范围（底图与全貌图都切它，1× 逻辑点、长边 ≤ 1568）。bases 为这扇窗口已有的底图，
+// 拿这次的画面挨个比，对上就沿用（Kept.base 为下标）；都对不上（换了页面）就把画面写成 baseDest，另起一张概览。
+// contextDest 为这条自己的全貌图（画上 marks：与概览图上这一条的框、圈、箭头与编号牌一样），只在没给底图或对上的那张 crowded 时写；
+// cropDest 为细节图（原分辨率、长边 ≤ 1024），不给就不写，切出来一片纯色时改切周围一块并画上框。路径都是绝对路径的 .png
+export type Base = { path: string; crowded: boolean };
 export type Keep = {
   crop: Rect;
   context: Rect;
@@ -49,10 +51,10 @@ export type Keep = {
   cropDest?: string;
   contextDest?: string;
   baseDest?: string;
-  forceContext: boolean;
+  bases: Base[];
 };
-// scene：new 刚写下底图；same 与底图一样；differs 窗口变了（这条另有全貌图）；none 没给底图
-export type Kept = { shots: Shot[]; scene: "new" | "same" | "differs" | "none" };
+// scene：new 对不上已有的，刚写下新底图；same 与 bases[base] 一样；none 没给底图
+export type Kept = { shots: Shot[]; scene: "new" | "same" | "none"; base?: number };
 // 概览图上的一个框：范围（全局 pt）、编号牌上的字（如 "3"、合成一条的 "3a"）、是不是点下处（画圈）、挪动时箭头指到哪
 export type OverviewMark = { rect: Rect; label: string; point: boolean; to?: Point };
 // 概览图：底图（PNG）与它覆盖的全局范围、要画的各条、写到哪
@@ -96,7 +98,7 @@ export type Item = {
   overview?: { k: number; area: Rect }; // 画在 shots/overview-<k>.png 上；area 为那扇窗口底图覆盖的全局范围
   targets?: Target[]; // ⇧ 单击合成一条的几个元素（两个以上，按选中先后即 a、b、c）；每个的 chain[0] 是那个元素，target 是第一个
   moveTo?: MoveTo; // ⌘ 拖动：把 target 的元素挪到哪里
-  shots: string[]; // 相对项目文件夹的路径：NNN-crop.png（细节）、NNN-context.png（窗口变了或框挤在一起时的全貌）、NNN-paste.png
+  shots: string[]; // 相对项目文件夹的路径：NNN-crop.png（细节）、NNN-context.png（框挤在一起时的全貌）、NNN-paste.png
   after?: After; // 改完后拍的改后图，与改前对照；没拍过时没有
   at: string; // ISO 时间
 };

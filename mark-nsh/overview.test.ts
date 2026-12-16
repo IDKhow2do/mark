@@ -2,7 +2,7 @@
  * [INPUT]: 依赖 nsh/test、pick 的手势（down / up / save）、projects 的 removeItem、overview 的 imageTokens、system 的 install、
  *           os.mock.ts 的假屏幕（一扇示例窗口：工具栏三个按钮、左侧三行、正中的定价卡片与「立即购买」）。
  * [OUTPUT]: 验证交给 Agent 的图：同一扇窗口九条只出一张概览，编号 1–9 都画上；细节图只给小范围；九条的图加起来不到 6k token；
- *           删一条后重画概览、去掉它的编号；窗口变了或框嵌套时这条另有全貌图。
+ *           删一条后重画概览、去掉它的编号；同一扇窗口换了页面另起一张概览、换回来落回原来那张；框嵌套时这条另有全貌图。
  * [POS]: 交接格式的单测（overview.ts 与 scene.ts 的取舍规则）。像素与画框的正确性在 Rust 的 frozen / shots 单测里。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
@@ -101,17 +101,26 @@ test("删掉一条：概览重画，去掉它的编号", async () => {
   expect(labels(drawn.at(-1)!.spec)).toEqual(["1", "3"]);
 });
 
-test("窗口变了、或框嵌在同窗口的框里：这一条另写自己的全貌图", async () => {
-  const changed = setup({ changedScene: true });
+test("同一扇窗口换了页面另起一张概览，换回来落回原来那张", async () => {
+  // A→B→A：同标题、同大小的窗口，首页两条、文稿页两条、回首页一条
+  const paged = setup({ pages: ["home", "home", "doc", "doc", "home"] });
   await start();
-  await pick(CLICKS[0]!);
-  await pick(CLICKS[1]!);
-  await settled(2, changed.drawn);
+  for (const p of CLICKS.slice(0, 5)) await pick(p);
+  await settled(5, paged.drawn);
   stop();
-  expect(changed.kept[0]!.out.scene).toBe("new");
-  expect(changed.kept[1]!.out.scene).toBe("differs");
-  expect(changed.kept[1]!.out.shots.some((s) => s.path.endsWith("002-context.png"))).toBe(true);
-  // 嵌套：先框整张定价卡片，再点卡片里的按钮
+  expect(paged.kept.map((k) => k.out.scene)).toEqual(["new", "same", "new", "same", "same"]);
+  expect(os().items(current()!).map((i) => i.overview?.k)).toEqual([1, 1, 2, 2, 1]);
+  // 回到首页那条比了两张底图，对上第一张
+  expect(paged.kept[4]!.spec.bases.map((b) => b.path.split("/").at(-1))).toEqual(["window-1.png", "window-2.png"]);
+  expect(labels(paged.drawn.filter((d) => d.spec.dest.endsWith("overview-1.png")).at(-1)!.spec)).toEqual(["1", "2", "5"]);
+  expect(labels(paged.drawn.filter((d) => d.spec.dest.endsWith("overview-2.png")).at(-1)!.spec)).toEqual(["3", "4"]);
+  // 换页不另写全貌图：概览已是那一页
+  expect(paged.kept.flatMap((k) => k.out.shots).some((s) => s.path.endsWith("-context.png"))).toBe(false);
+  // 同一扇窗口的几张底图切同一块，画面才比得了
+  for (const k of paged.kept) expect(k.spec.context).toEqual(paged.kept[0]!.spec.context);
+});
+
+test("框嵌在同一张概览的框里：这一条另写自己的全貌图", async () => {
   const nested = setup();
   await start();
   const card: Rect = { x: 800, y: 430, w: 320, h: 170 };
@@ -119,6 +128,7 @@ test("窗口变了、或框嵌在同窗口的框里：这一条另写自己的�
   await pick({ x: 960, y: 540 });
   await settled(2, nested.drawn);
   stop();
-  expect(nested.kept[0]!.spec.forceContext).toBe(false);
-  expect(nested.kept[1]!.spec.forceContext).toBe(true);
+  expect(nested.kept[0]!.spec.bases).toEqual([]);
+  expect(nested.kept[1]!.spec.bases.map((b) => b.crowded)).toEqual([true]);
+  expect(nested.kept[1]!.out.shots.some((s) => s.path.endsWith("002-context.png"))).toBe(true);
 });

@@ -6,7 +6,7 @@
 - os.ts MarkOS 接口（Permissions 四项：辅助功能、屏幕录制、麦克风、语音识别，PermissionKind 同名；pushKey 可指明读 ⌃ 还是 fn（TalkKey）；Item 另有 targets 合成的几个元素、moveTo 挪到哪、after 改后图；后台版本另有 reshoot 拍改后图；Keep 给 marks，全貌图与概览画法一致）：读屏 hitTest、读文字（textLayout 另给每行逐字分界）、截图（可含 Mark 自己）、剪贴板图片、权限、项目文件夹（含删一张没被引用的图 deleteShot）、自己的进程号 ownPid、更新前核对签名 updateSigner（后台）、按住说话的键 pushKey 与听到的字 heard；截图的暂存目录 snipDir；只有后台版本的拿键盘 takeKeyboard、截下一整块屏 snapScreen（Snap：原图与打码用的缩小底图）、写图 writePng（先写 .part 再换名）、把 PNG 放进剪贴板 copyPng、另存为窗口 saveAs、选中即冻结 freeze / keepFrozen（确认时写底图、细节图与必要时的全貌图，放弃用 dropFrozen）、概览图 renderOverview、框内元素 elementsIn、开始与停止听写 listen / stopListening（只在本机识别）。界面与系统层的唯一契约。
 - os.native.ts 真实实现的绑定：取 os/ crate 生成的 MarkOS 模块，类型与 os.ts 逐项对照，导出 os 与 osAsync。
 - [os/](os/CLAUDE.md) Rust 系统层 mark-os：macOS（AX、ScreenCaptureKit、Vision、剪贴板）与 Windows（UIA、截图、OCR、剪贴板）各一份，项目文件夹跨平台。
-- os.mock.ts 内存替身：一块带嵌套元素的假屏幕、内存里的项目文件夹、假剪贴板图片与假的冻结截图暂存；授权可只给几项（其余算开着），按住说话的键可指明是 ⌃ 还是 fn（界面问的正是那个键才算按着）；写批注、冻结与写图（记着写过的底图，changedScene 时当窗口变了）、画概览、删批注、删图（还有批注引用时报错）、拿键盘、拍改后图（windowGone 时找不回窗口）、换根目录、搬组与选文件夹（nextFolder 设好「用户」选的路径）、截图的取屏（不写文件）、写图、复制与另存为（nextSave 设好「用户」选的路径）记入 mock.journal；只列当前根目录下的组，iCloud 云盘（syncedDocuments 时还有桌面、文稿）下算云盘。预览与测试都用它。
+- os.mock.ts 内存替身：一块带嵌套元素的假屏幕、内存里的项目文件夹、假剪贴板图片与假的冻结截图暂存；授权可只给几项（其余算开着），按住说话的键可指明是 ⌃ 还是 fn（界面问的正是那个键才算按着）；写批注、冻结与写图（记着写过的底图与当时的页面，pages 指明每次确认时窗口显示哪一页）、画概览、删批注、删图（还有批注引用时报错）、拿键盘、拍改后图（windowGone 时找不回窗口）、换根目录、搬组与选文件夹（nextFolder 设好「用户」选的路径）、截图的取屏（不写文件）、写图、复制与另存为（nextSave 设好「用户」选的路径）记入 mock.journal；只列当前根目录下的组，iCloud 云盘（syncedDocuments 时还有桌面、文稿）下算云盘。预览与测试都用它。
 - system.ts 接缝：os()（同步：权限、指针、项目文件夹与换根目录）与 osAsync()（后台：悬停、截图、冻结截图、框内元素、识字与屏上文字排布、剪贴板图片、拿键盘、选文件夹、截屏与写图、复制图片、另存为），install() 由入口装上实现，asyncOf 给替身包 Promise。
 - geometry.ts 纯几何：把手尺寸 HANDLE / SLOT / PILL / OPEN（展开 287pt：标注 文字 截图 | 四个）、朝有空的一侧展开 openSide、审阅下拉的上下摆放 dropAt、拖动跟手、磁吸（离桌面外沿 MAGNET 内连续吸过去并变成细条，角上贴角、对角有滞后，两屏相接的边不吸：pullOf / pulled / settle）、贴边收细条、展开朝向带滞后（sideOf：右边放不下才朝左，回到朝右要多空出 HOP_HYST）、拉回、就地输入的摆放（框下边外侧、上边外侧、几乎整屏时框内右下角）与夹紧、手势提示让开正在选的东西 hintOnTop、面板摆放、元素名小签的位置（只用可见区）、外扩 grow 与外框 bound。
 - ink.ts 截图标注（矢量，导出时才成像素）：六个工具各几种样式（KINDS：形状 矩形 / 圆角 / 椭圆 / 直线（可实心）、箭头 单向 / 双向 / 弯 / 渐粗、画笔 / 荧光笔、文字 / 带底文字、编号 实心 / 空心 / 字母、马赛克 / 模糊）、Style、Shape、drawShapes（截图层、菜单里的小样与导出同一套画法；马赛克逐格取缩小底图的一点放大、格子按全局对齐，模糊整块放大）、hitShape（橡皮擦点中哪一笔）、badgeText、shapeBox、renderPng（离屏画布按原分辨率画选区与标注，转 PNG）、useRenderer（测试与预览换成替身）。
@@ -19,7 +19,7 @@
 - sources.json 生成物，进库：NSH 运行时的调用栈只到 bundle.js，源码位置只能在构建前算好。
 - pick.ts 拾取状态机：不激活 Mark，开始时重查辅助功能授权 access；一套手势（单击选元素、拖动框区域、⌥ 单击记位置，⇧ 单击把元素加进开着的这一条（adding 时输入框开着也接着悬停，再点去掉，targets）、⌘ 拖动「把它挪到这里」（moveTo：拖起的元素、松手处与那里的元素，不写字也能记），文字开关 textOn 开着时拖动框文字：后台预读指针下那扇窗口的字，拖动中按字高亮 selecting，松手即开输入框，没框到字时框旁 whisper 说没读到并可 asArea 改成框区域）、撤销 undo、悬停链（先问 self，再问系统层；至多一个在途，最新者胜；热区 stickiness：指针在当前元素外扩 M.slop 内不换到旁边或外层，新元素停够 M.dwell 或进得够深才换，读到空不收起；悬停没跟上或不是在点下处读到的，单击重新取点下元素，否则选看到的高亮；调粗过的粒度才沿用）、粒度（外框相同的几级算一级 usefulLevels / nextLevel，换粒度后 crumb 露出层级 crumbOf，M.crumb 后淡回）、框选、草稿（选中即冻结现场；images 为已附的粘贴图，pasteShot 粘一张并返回文件名；从截图来的带 png / picture，记下时存成 NNN-crop.png，不写字记作「见图」，记下即退出拾取）、确认写入（带位置说明 place）；元素、区域与点不写字不记（空回车只在输入框里提醒 nudge），Esc 连同冻结的截图丢掉；指向 Mark 自己的记为 change-software。
 - scene.ts 拾取的现场：选中那一刻冻结整屏（catchScene），区域同时读框里的字与元素（readScene），元素读它上面的字（readElement：界面树的值，没有再识字），确认后写图并补写这一条、重画概览（keepScene），放弃即释放（dropScene）。
-- overview.ts 交接图的取舍：同一扇窗口（应用、标题、位置大小都一样）的几条共用 shots/overview-<k>.png（windowKey、overviewFor、marksOf：合成的一条每个元素一个框 3a / 3b…，挪动的一条带箭头；partLetter）；范围小（不到窗口四分之一或长边不到 400pt）才要细节图（needsCrop）；框与同窗口的框嵌套或重叠六成以上另写全貌图（crowded）；redraw 按现有条目排队重画概览；imageTokens 估一张图占多少 token。
+- overview.ts 交接图的取舍：同一扇窗口（应用、标题、位置大小都一样）同一画面的几条共用 shots/overview-<k>.png，换了页面另起一张、换回来落回原来那张（windowKey、overviewsFor 列出这扇窗口已有的几张供系统层比画面、marksOf：合成的一条每个元素一个框 3a / 3b…，挪动的一条带箭头；partLetter）；范围小（不到窗口四分之一或长边不到 400pt）才要细节图（needsCrop）；框与同一张概览上的框嵌套或重叠六成以上另写全貌图（crowded）；redraw 按现有条目排队重画概览；imageTokens 估一张图占多少 token。
 - projects.ts 项目即文件夹：列表、当前项目（复制当前组即合上，下一条进新组；根目录搬家时跟着换）、新建、改名、打开、复制提示词、改删批注（删后重画那扇窗口的概览）、后台补写一条 amend、粘贴图片进 shots/（后台读剪贴板，取最小的空号，返回文件名），一张图自成一条（kind image；saveImageItem 把截图的字节存成这样一条），removePasted 去掉一张粘贴的图与说明里的「[图片 #k]」（M.toast 内可撤销，过了才删文件）；这次记下的条目栈 lastMade / undoLast。
 - attach.ts 粘贴图片的编号与指代（纯函数）：编号取自文件名（NNN-paste.png 是 #1，NNN-paste-k.png 是 #k），不重排，再粘贴取最小的空号；说明里写「[图片 #k]」（tokenOf），dropToken 去掉某张的指代；keepAtomic 让输入框里的指代成一整块（NSH 的 Input 只有纯文字，做不出原子小块，删与打字的原子性在这里补）。
 - importer.ts 一次性把 NSH Storage 里 0.3 版的项目导入为文件夹，旧键保留；0.3 版记录的形状也在这里。
@@ -52,7 +52,7 @@
 - geometry.test.ts 几何单测，含两块不同缩放的屏、手势提示让位、磁吸（单调、连续、偏差有界、角上滞后、两屏相接不吸）与展开朝向的滞后（分界上来回抖只换一次）。
 - hop.test.ts 换边一跳的曲线：弹簧解析解、镜像排布、从静止起跳连续且越过至多一次、弧高与缩放有界、约 320–420ms、半空中折返屏上位置连续。
 - drag.test.tsx 拖动端到端：逐帧误差（磁吸范围外为 0、范围里不超过磁吸距离）、按下时窗口不动、贴边与拉回、不松手拖近边缘逐渐变细条、展开时拖走按弹簧收起（手动时钟逐帧取宽度）与落定后的安静期、越过展开朝向的分界只跳一次（分界上抖不再跳）、真实窗口逐帧位移。
-- overview.test.ts 交接图单测：同一扇窗口九条只出一张概览、编号 1–9 齐全，细节图只给小范围，九条的图加起来不到 6k token；删一条后重画概览；窗口变了或框嵌套时另写全貌图。
+- overview.test.ts 交接图单测：同一扇窗口九条只出一张概览、编号 1–9 齐全，细节图只给小范围，九条的图加起来不到 6k token；删一条后重画概览；同一扇窗口换了页面另起一张、换回来落回原来那张；框嵌套时另写全貌图。
 - multi.test.tsx 合成一条与挪动端到端：⇧ 单击加元素与去掉、字母与 targets、概览上的 1a / 1b；⌘ 拖动的箭头、松手处的元素、不写字也记、概览与全貌图带箭头终点。
 - talk.test.ts 按住说话单测：按够才听、先选中再听、边说边进、接在原话后、短按与组合键不算、中途作废恢复原话、没授权写原因、Esc 关麦克风。按住多久用手拨的钟（useTalkClock）、读键由测试调 tickTalk，不靠真实计时，慢机器上结果一样。
 - hover.test.ts 悬停节流与热区单测：至多一个读屏在途、走远的结果作废；共边与里外层边上抖 1 秒高亮至多换一次，贴边进里层要停够，调粗的粒度小幅移动不丢；外框相同的几级算一级、↑↓ 一次跳过、层级至多三级。

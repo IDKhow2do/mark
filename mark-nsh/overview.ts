@@ -1,11 +1,11 @@
 /**
  * [INPUT]: 依赖 system 的 os()（读项目里的条目）与 osAsync()（画概览图），geometry 的 area / intersects，os.ts 的类型。
- * [OUTPUT]: 提供 windowKey（哪几条算同一扇窗口）、overviewFor（这条画在第几张概览图、底图覆盖哪里）、marksOf（一条在概览上画什么：
+ * [OUTPUT]: 提供 windowKey（哪几条算同一扇窗口）、overviewsFor（这条可能画在哪几张概览图上、底图覆盖哪里）、marksOf（一条在概览上画什么：
  *           框、点下处的圈、合成一条的 3a / 3b…、挪动的箭头）、partLetter（a、b、c…）、
- *           needsCrop（选中的范围小才要细节图）、crowded（框和同窗口的框嵌套或重叠得厉害，另给这条自己的全貌图）、
+ *           needsCrop（选中的范围小才要细节图）、crowded（框和同一张概览上的框嵌套或重叠得厉害，另给这条自己的全貌图）、
  *           redraw（按项目里现有的条目重画第 k 张概览图）、imageTokens（一张图大约占 Agent 多少 token）。
- * [POS]: 交给 Agent 的图怎么省：同一扇窗口的几条画在一张 shots/overview-<k>.png 上（底图 window-<k>.png 只在第一条时写），
- *        细节图只给小范围，自己的全貌图只在窗口变了或框挤在一起时给。scene.ts 在确认时用它，projects.ts 在删除与撤销后重画。
+ * [POS]: 交给 Agent 的图怎么省：同一扇窗口同一画面的几条画在一张 shots/overview-<k>.png 上（底图 window-<k>.png），
+ *        窗口换了页面另起一张、换回来落回原来那张；细节图只给小范围，自己的全貌图只在框挤在一起时给。scene.ts 在确认时用它，projects.ts 在删除与撤销后重画。
  *        不依赖 projects，免得循环引用。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
@@ -30,13 +30,14 @@ export function windowKey(t: Target | undefined): string {
   return [app, w?.title ?? "", f ? [f.x, f.y, f.w, f.h].map(Math.round).join(",") : ""].join("|");
 }
 
-// 这条画在第几张概览上：同一扇窗口已有的沿用它的编号与底图范围；没有就取下一个编号，底图范围为 context
-export function overviewFor(items: Item[], target: Target, context: Rect): { k: number; area: Rect } {
+// 这条可能画在哪几张概览上：同一扇窗口已有的几张（换过页面就不止一张，keepFrozen 比画面挑一张），都对不上时用 next。
+// 同一扇窗口的几张共用第一张的底图范围，画面才比得了
+export function overviewsFor(items: Item[], target: Target, context: Rect): { area: Rect; same: number[]; next: number } {
   const key = windowKey(target);
-  const same = items.find((i) => i.overview && windowKey(i.target) === key);
-  if (same?.overview) return same.overview;
-  const k = Math.max(0, ...items.map((i) => i.overview?.k ?? 0)) + 1;
-  return { k, area: context };
+  const same = items.filter((i) => i.overview && windowKey(i.target) === key).map((i) => i.overview!);
+  const ks = [...new Set(same.map((o) => o.k))].sort((a, b) => a - b);
+  const next = Math.max(0, ...items.map((i) => i.overview?.k ?? 0)) + 1;
+  return { area: same.find((o) => o.k === ks[0])?.area ?? context, same: ks, next };
 }
 
 // 合成一条的第 i 个元素的字母：a、b、c…（与 mark.md 一致）

@@ -2,16 +2,16 @@
  * [INPUT]: 依赖 system 的 os()（权限、释放冻结、读条目）与 osAsync()（冻结整屏、写图、框里的字与元素），overview 的分组与取舍规则，
  *           projects 的 amend / pad，geometry 的 clampRect / union，ui 的提示。
  * [OUTPUT]: 提供 Scene、catchScene（选中那一刻冻结现场）、readScene（区域：同时读框里的字与元素）、readElement（元素：读它上面的字），
- *           keepScene（确认后写底图、细节图与必要时的全貌图，补写字与元素，重画概览）、dropScene（放弃即释放）、shotRects（切哪里）。
+ *           keepScene（确认后按画面挑或新写底图、写细节图与必要时的全貌图，补写字与元素，重画概览）、dropScene（放弃即释放）、shotRects（切哪里）。
  * [POS]: 拾取的「现场」。截图在点下或框完的那一刻就冻结在内存里，之后输入框出现、键盘焦点与前台怎么变都不影响；
- *        确认才写进项目文件夹（同一扇窗口一张 overview-<k>.png，小范围另有 NNN-crop.png，窗口变了或框挤时另有 NNN-context.png），
+ *        确认才写进项目文件夹（同一扇窗口同一画面一张 overview-<k>.png，小范围另有 NNN-crop.png，框挤时另有 NNN-context.png），
  *        放弃（Esc、点别处、换成框文字）即释放。哪几条算同一扇窗口、要不要细节图与全貌图由 overview.ts 定。
  *        pick.ts 负责何时抓、何时留、何时丢；这里只管怎么做。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 import { bound, clampRect, union } from "./geometry";
 import type { Element, Item, MoveTo, Point, Rect, Target } from "./os";
-import { basePath, crowded, marksOf, needsCrop, overviewFor, redraw } from "./overview";
+import { basePath, crowded, marksOf, needsCrop, overviewsFor, redraw } from "./overview";
 import { amend, pad } from "./projects";
 import { os, osAsync } from "./system";
 import { notify } from "./ui";
@@ -82,8 +82,8 @@ export function shotRects(d: { kind: string; rect: Rect; target: Target }) {
 }
 
 // 确认后写图，补写字与元素。截图失败只提示，位置与说明照样留着。
-// 同一扇窗口的几条共用一张概览（底图第一次写下，之后每条比一比窗口变了没有）；范围小才写细节图；
-// 窗口变了、或框和同窗口的框嵌套重叠得厉害，才另写这条自己的全貌图。写完重画这张概览
+// 同一扇窗口同一画面的几条共用一张概览：系统层拿这次的画面和这扇窗口已有的底图比，对上就沿用，对不上（换了页面）另起一张；
+// 范围小才写细节图；框和那张概览上的框嵌套重叠得厉害，才另写这条自己的全貌图。写完重画这张概览
 export async function keepScene(
   scene: Scene,
   path: string,
@@ -102,24 +102,27 @@ export async function keepScene(
       const reach = d.moveTo ? bound([d.rect, { ...d.moveTo.to, w: 1, h: 1 }])! : d.rect;
       const { crop, context } = shotRects({ ...d, rect: reach });
       const items = os().items(path);
-      on = overviewFor(items, d.target, context);
+      const { area: covered, same, next } = overviewsFor(items, d.target, context);
       const area = d.kind === "element" ? undefined : d.rect;
       const marks = marksOf({ n, kind: d.kind as Item["kind"], area, point: d.point, target: d.target, targets: d.targets, moveTo: d.moveTo });
-      const others = items
-        .filter((i) => i.n !== n && i.overview?.k === on!.k)
-        .flatMap(marksOf)
-        .filter((o) => !o.point)
-        .map((o) => o.rect);
+      const boxesOn = (k: number) =>
+        items
+          .filter((i) => i.n !== n && i.overview?.k === k)
+          .flatMap(marksOf)
+          .filter((o) => !o.point)
+          .map((o) => o.rect);
       const spec = {
         crop,
-        context: on.area,
+        context: covered,
         marks,
         cropDest: needsCrop(reach, d.target.window?.frame) && !d.point ? `${path}/${names.crop}` : undefined,
         contextDest: `${path}/${names.context}`,
-        baseDest: basePath(path, on.k),
-        forceContext: crowded(reach, others),
+        baseDest: basePath(path, next),
+        bases: same.map((k) => ({ path: basePath(path, k), crowded: crowded(reach, boxesOn(k)) })),
       };
       const kept = await osAsync().keepFrozen(id, spec);
+      const k = kept.base !== undefined ? same[kept.base] : kept.scene === "new" ? next : undefined;
+      on = k === undefined ? undefined : { k, area: covered };
       shots = kept.shots.map((s) => (s.path === spec.contextDest ? names.context : names.crop));
     } catch (e) {
       on = undefined;
