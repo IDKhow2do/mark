@@ -446,6 +446,10 @@ pub struct Item {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "nsh", prop(skip_none))]
     pub text: Option<String>,
+    /// text 是截图识别出来的（不是界面上的原文）：可能认错字，mark.md 里另写一行，叫 Agent 以图为准。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "nsh", prop(skip_none))]
+    pub ocr: Option<bool>,
     /// 给人与 Agent 读的位置：应用、窗口与范围在窗口里的方位（pt 与百分比）。界面层在选中时写好。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "nsh", prop(skip_none))]
@@ -545,6 +549,8 @@ pub struct Draft {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ocr: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inside: Option<Vec<Element>>,
@@ -571,6 +577,7 @@ impl Draft {
             area: self.area,
             point: self.point,
             text: self.text,
+            ocr: self.ocr,
             place: self.place,
             inside: self.inside,
             overview: self.overview,

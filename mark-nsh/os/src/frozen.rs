@@ -1,7 +1,7 @@
 // [INPUT]: 依赖 types 的 Rect；平台模块提供的 Still（选中那一刻冻结的一整屏）。
 // [OUTPUT]: 提供 hold / take / forget（冻结现场的暂存，按编号），place（全局范围换成图上像素），fit（缩到长边不超过给定值），
 //           Image / Canvas（RGBA 图与画布）、Mark 与 draw_marks（细朱红框、点下处的圈、箭头与编号牌）、place_labels（编号牌放哪）、
-//           scene_diff 与 SCENE_CHANGED（两张图变了的格子占几成、超过多少算换了画面）、flat（是不是一片纯色），以及 crop_rgba、shrink_rgba。
+//           scene_diff 与 SCENE_CHANGED（两张图变了的格子占几成、超过多少算换了画面）、same_scene（旧底图还能不能给这一条用：整幅与框的周围都没变）、flat（是不是一片纯色），以及 crop_rgba、shrink_rgba。
 // [POS]: mark-os 里截图的跨平台部分。截图在选中那一刻就冻结（此后焦点怎么变都不影响），确认时才切图落盘，放弃就丢。
 //        编号牌放在框外左上方，放不下才换边或放进框里，牌与牌不互相压。取屏与编码 PNG 归平台模块，写哪几张图归 shots；
 //        这里只管暂存与像素运算，纯 Rust，单测覆盖。
@@ -156,6 +156,10 @@ pub struct Image {
 impl Image {
     pub fn canvas(&mut self) -> Canvas<'_> {
         Canvas { px: &mut self.px, w: self.w, h: self.h, stride: self.w * 4 }
+    }
+    /// 切出 r（须在图内）。
+    pub fn cut(&self, r: Px) -> Image {
+        Image { w: r.w, h: r.h, px: crop_rgba(&self.px, self.w, r) }
     }
 }
 
@@ -350,6 +354,50 @@ pub fn scene_diff(a: &Image, b: &Image) -> f64 {
 /// scene_diff 超过它算换了画面（变了的格子占一成以上），另起一张概览。光标闪烁、悬停高亮、一行选中这类小变化在它以下；
 /// 滚动、换页、换标签都在它以上（框按屏幕位置画，滚过了旧框就对不上）。
 pub const SCENE_CHANGED: f64 = 0.10;
+/// 框本身、框的周围变了的格子超过它，旧底图上这个位置已不是框住的东西。
+pub const NEAR_CHANGED: f64 = 0.15;
+
+/// before 能不能当 now 这一条的底图：整幅变了的格子不过 SCENE_CHANGED，且 near 里每一块（框本身、框的周围、整扇窗口，now 上的像素）
+/// 都不过 NEAR_CHANGED。只看整幅不够：白板大半是空白，拖开几百 pt 变的格子也不到一成，框就按屏幕位置画到了拖动前的东西上。
+/// 框本身管小拖动（框住的便签挪了 40 pt），周围管框在空白处时。框指的是什么才是要保住的。
+/// 尺寸不同的两张不算同一画面（框按比例换算会错位）。返回整幅的差，越小越像。
+pub fn same_scene(before: &Image, now: &Image, near: &[Px]) -> Option<f64> {
+    if (before.w, before.h) != (now.w, now.h) {
+        return None;
+    }
+    let d = scene_diff(before, now);
+    if d > SCENE_CHANGED {
+        return None;
+    }
+    near.iter().all(|&r| near_diff(&before.cut(r), &now.cut(r)) <= NEAR_CHANGED).then_some(d)
+}
+
+/// 框本身、框的周围差多少：有东西的格子里变了几成（0–1）。都缩到 48×48 格；格子与底色（before 里最多的那种颜色）
+/// RGB 差之和超过 3×INKED 算有东西，前后差之和超过 3×INKED 算变了；分母是前后任一张有东西的格子，至少一成格子。
+/// 按有东西的格子算：白板大半是空白，便签挪走那一块在整块里只占几成，在有东西的格子里几乎全变了。
+/// INKED 比悬停高亮（浅灰底，约 23）大：高亮一行不算变了；字、便签、图标挪了才算。
+pub fn near_diff(a: &Image, b: &Image) -> f64 {
+    const SIDE: usize = 48;
+    const INKED: u32 = 30;
+    let ta = shrink_rgba(&a.px, a.w, a.h, SIDE, SIDE);
+    let tb = shrink_rgba(&b.px, b.w, b.h, SIDE, SIDE);
+    let mut counts = std::collections::HashMap::new();
+    for p in ta.chunks(4) {
+        *counts.entry((p[0] >> 4, p[1] >> 4, p[2] >> 4)).or_insert(0u32) += 1;
+    }
+    let bg = ta.chunks(4).max_by_key(|p| counts[&(p[0] >> 4, p[1] >> 4, p[2] >> 4)]).map(|p| [p[0], p[1], p[2]]).unwrap_or([255; 3]);
+    let far = |p: &[u8], q: &[u8]| (0..3).map(|k| u32::from(p[k].abs_diff(q[k]))).sum::<u32>() > 3 * INKED;
+    let (mut inked, mut changed) = (0usize, 0usize);
+    for (p, q) in ta.chunks(4).zip(tb.chunks(4)) {
+        if far(p, &bg) || far(q, &bg) {
+            inked += 1;
+        }
+        if far(p, q) {
+            changed += 1;
+        }
+    }
+    changed as f64 / inked.max(SIDE * SIDE / 50) as f64
+}
 
 /// 一片纯色：每个通道的标准差都不到 FLAT（0–255）。框在工具栏空位、空白处时切出来就是这样，单看它认不出在哪。
 const FLAT: f64 = 2.0;
@@ -541,6 +589,16 @@ mod tests {
         img
     }
 
+    /// 列表页悬停高亮第二行：浅灰底铺在字下面，字还在。
+    fn hover_row(shade: u8) -> Image {
+        let mut img = light_page(false);
+        let mut c = img.canvas();
+        c.fill(280, 285, 1140, 326, [shade; 3]);
+        c.fill(300, 291, 1000, 295, [0x30; 3]);
+        c.fill(300, 309, 1100, 312, [0x90; 3]);
+        img
+    }
+
     #[test]
     fn a_light_page_swapped_for_another_is_a_new_scene_but_a_hovered_row_is_not() {
         let list = light_page(false);
@@ -549,6 +607,63 @@ mod tests {
         let mut hovered = light_page(false);
         hovered.canvas().fill(280, 290, 1140, 328, [0xe8; 3]); // 悬停高亮一行
         assert!(scene_diff(&list, &hovered) <= SCENE_CHANGED, "只高亮一行：{}", scene_diff(&list, &hovered));
+    }
+
+    /// 一块空白居多的白板：几张便签（黄底、几行字），整块平移 (dx, dy)、按 zoom 缩放（以左上角为准）。
+    fn board(notes: usize, dx: i64, dy: i64, zoom: f64) -> Image {
+        let (w, h) = (1440, 900);
+        let mut img = image(w, h);
+        let mut c = img.canvas();
+        c.fill(0, 0, w as i64, h as i64, WHITE);
+        let spots = [(100, 120), (760, 200), (220, 520), (1100, 140), (600, 560), (980, 520), (1250, 650), (80, 720), (700, 340), (400, 300)];
+        let z = |v: i64| (v as f64 * zoom) as i64;
+        for &(x, y) in spots.iter().take(notes) {
+            let (x, y) = (z(x) + dx, z(y) + dy);
+            c.fill(x, y, x + z(140), y + z(110), [0xff, 0xe0, 0x80]);
+            for l in 0..4 {
+                c.fill(x + z(12), y + z(18 + l * 22), x + z(120), y + z(24 + l * 22), [0x30; 3]);
+            }
+        }
+        img
+    }
+    /// 框（图上像素）周围至少 400×300 的一块，与 shots 的 locate 同一取法。
+    fn near(x: usize, y: usize, w: usize, h: usize) -> [Px; 2] {
+        let (nw, nh) = (w.max(400), h.max(300));
+        let nx = (x + w / 2).saturating_sub(nw / 2).min(1440 - nw);
+        let ny = (y + h / 2).saturating_sub(nh / 2).min(900 - nh);
+        [Px { x, y, w, h }, Px { x: nx, y: ny, w: nw, h: nh }]
+    }
+
+    #[test]
+    fn a_sparse_whiteboard_dragged_or_zoomed_is_a_new_scene_for_the_box() {
+        let before = board(3, 0, 0, 1.0);
+        let on_note = near(100, 120, 140, 110);
+        let blank = near(480, 380, 120, 80); // 两张便签之间的空白
+        for (dx, dy) in [(10, 0), (40, 0), (0, 40), (150, 0), (300, 100), (-200, -60)] {
+            let now = board(3, dx, dy, 1.0);
+            assert!(scene_diff(&before, &now) <= SCENE_CHANGED, "空白多，单看整幅分不出：{dx},{dy}");
+            assert_eq!(same_scene(&before, &now, &on_note), None, "框在便签上，拖动 {dx},{dy}");
+            assert_eq!(same_scene(&before, &now, &blank), None, "框在便签之间的空白，拖动 {dx},{dy}");
+        }
+        for zoom in [0.8, 0.9, 1.25] {
+            let now = board(3, 0, 0, zoom);
+            assert_eq!(same_scene(&before, &now, &on_note), None, "框在便签上，缩放 {zoom}");
+            assert_eq!(same_scene(&before, &now, &blank), None, "框在空白，缩放 {zoom}");
+        }
+        assert!(same_scene(&before, &board(3, 0, 0, 1.0), &on_note).is_some(), "没动");
+        let mut cursor = board(3, 0, 0, 1.0);
+        cursor.canvas().fill(232, 206, 234, 224, [0x30; 3]); // 便签里多了一个光标
+        assert!(same_scene(&before, &cursor, &on_note).is_some(), "光标闪一下不算换画面");
+    }
+
+    #[test]
+    fn a_hovered_row_inside_the_box_keeps_the_scene() {
+        let list = light_page(false);
+        let row = [Px { x: 300, y: 290, w: 700, h: 38 }, Px { x: 280, y: 160, w: 860, h: 300 }, Px { x: 0, y: 0, w: 1180, h: 780 }];
+        assert!(same_scene(&list, &hover_row(0xe8), &row).is_some(), "框住的那行悬停变浅灰");
+        let mut wider = image(1180, 790);
+        wider.canvas().fill(0, 0, 1180, 790, WHITE);
+        assert_eq!(same_scene(&list, &wider, &[]), None, "尺寸不同");
     }
 
     #[test]

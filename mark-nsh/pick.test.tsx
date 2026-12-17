@@ -211,6 +211,7 @@ test("框文字像选字：从某个字拖到某个字、跨行按阅读顺序�
   const item = journal(app).find((j) => j.op === "saveItem")!.args;
   expect(item.kind).toBe("text");
   expect(item.text).toBe("退到背景里，把注意力留给手上的事。\n只有在你需要");
+  expect(item.ocr).toBe(true); // 屏上的字是认出来的，mark.md 另写「识别的字」
   await app.keyboard.press("escape");
   // 空白处：不弹把手旁的提示条，框旁说没读到，点「改成框区域」就是那块区域
   await handle(app, "textToggle");
@@ -259,6 +260,7 @@ test("框区域：记下框里的字、完整在框里的元素与一句位置�
   await app.waitUntil(() => saved().some((i) => i.text && i.inside));
   const item = saved()[saved().length - 1]!;
   expect(item.text).toBe("专业版\n¥ 68 / 月");
+  expect(item.ocr).toBe(true); // 替身的识字算截图识别
   expect(item.inside.map((e: any) => e.label)).toEqual(["定价卡片"]);
   expect(item.place).toBe("示例 的「示例 — 定价页」窗口的正中：窗口内 (370, 220) 340×190 pt，宽 34%–66%，高 34%–64%");
   // 小范围：只有细节图；全貌在这扇窗口的概览图上（第一条，画面就是底图，不另写全貌图）

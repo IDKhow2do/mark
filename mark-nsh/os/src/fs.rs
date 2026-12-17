@@ -610,6 +610,8 @@ fn component_text(e: &Element) -> String {
     }
 }
 
+/// 截图识别出来的字（不是界面上的原文）在 mark.md 里的叫法：和原文分开，Agent 才知道它可能认错。
+const OCR_LABEL: &str = "识别的字";
 /// 可搜文字的上限（字）：够 grep 定位，又不把整屏的字倒进来。
 const SEARCHABLE: usize = 300;
 
@@ -621,6 +623,9 @@ pub fn render_markdown(name: &str, items: &[Item], broken: &[String], source: Op
     let _ = writeln!(md, "Mark 批注，共 {} 条。编号与 items/NNN.json 一致，删掉的编号不再使用。", items.len());
     let _ = writeln!(md, "先看概览图：同一扇窗口同一画面的几条画在一张上，朱红框旁的编号就是条目编号（3a、3b 是第 3 条合成的几个元素，箭头是「挪到这里」）；条目注明细节图时再打开。");
     let _ = writeln!(md, "图片路径相对本文件。");
+    if items.iter().any(|i| i.ocr == Some(true) && i.text.as_deref().is_some_and(|t| !t.trim().is_empty())) {
+        let _ = writeln!(md, "「{OCR_LABEL}」是从截图里认出来的字，可能认错：搜不到就拆成短词再搜，与图对不上时以图为准。");
+    }
     let mut apps: Vec<String> = Vec::new();
     for app in items.iter().filter_map(|i| i.target.as_ref()?.app.as_ref()) {
         let s = match &app.bundle {
@@ -678,7 +683,8 @@ pub fn render_markdown(name: &str, items: &[Item], broken: &[String], source: Op
             md.push('\n');
         }
         if let Some(text) = item.text.as_deref().filter(|s| !s.trim().is_empty()) {
-            let _ = writeln!(md, "- 可搜文字：{}", clip(text, SEARCHABLE));
+            let label = if item.ocr == Some(true) { OCR_LABEL } else { "可搜文字" };
+            let _ = writeln!(md, "- {label}：{}", clip(text, SEARCHABLE));
         }
         if let Some(marks) = identity(item) {
             let _ = writeln!(md, "- 标识：{marks}");
@@ -899,6 +905,7 @@ mod tests {
             }),
             area: None,
             text: None,
+            ocr: None,
             place: None,
             inside: None,
             overview: None,
@@ -1241,6 +1248,9 @@ mod tests {
             frame: Rect { x: 100.0, y: 200.0, w: 64.0, h: 24.0 },
             ..Default::default()
         }]);
+        area.text = Some("立即购夹".into()); // 截图识别认错了一个字
+        area.ocr = Some(true);
+        assert!(!render_markdown("首页", std::slice::from_ref(&item), &[], None).contains("从截图里认出来"), "都是原文时不说");
         let md = render_markdown("首页", &[item, area], &[], None);
         for expected in [
             "# 首页\n",
@@ -1254,7 +1264,8 @@ mod tests {
             "- 标识：AXButton「购买」 #buy DOM#buy-now .btn.primary\n- 位置：Safari 的「Apple」窗口左上部",
             "- 图：概览 1 第 1 号；细节 ![1](<shots/001-crop.png>)",
             "## 2 · 区域 · Safari",
-            "- 标识：框内 AXButton「购买」",
+            "「识别的字」是从截图里认出来的字，可能认错：搜不到就拆成短词再搜，与图对不上时以图为准。",
+            "## 2 · 区域 · Safari\n\n> 这块太挤\n\n- 识别的字：立即购夹\n- 标识：框内 AXButton「购买」",
             "- 图：概览 1 第 2 号；全貌 ![2](<shots/002-context.png>)；图片 ![2](<shots/002 crop.png>)",
         ] {
             assert!(md.contains(expected), "缺少 {expected:?}\n---\n{md}");

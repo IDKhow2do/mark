@@ -48,7 +48,7 @@ fn overview_size(area: &Rect) -> (usize, usize) {
     frozen::fit(area.w.round().max(1.0) as usize, area.h.round().max(1.0) as usize, OVERVIEW_EDGE)
 }
 
-/// 确认时写图。底图：bases 里画面对得上的（变了的格子不超过 frozen::SCENE_CHANGED，取最像的）沿用，Kept.base 为它的下标，scene 为 same；
+/// 确认时写图。底图：bases 里画面对得上的（frozen::same_scene：整幅与这一条框的周围都没变，取最像的）沿用，Kept.base 为它的下标，scene 为 same；
 /// 都对不上就把这次的画面写到 base_dest，另起一张概览（new）。同一扇窗口换了页面再回来，就落回原来那张。
 /// 自己的全貌图（画上这一条的 marks）：没给底图，或对上的那张 crowded 时写。
 /// 局部图：给了 crop_dest 才写，原分辨率、长边 ≤ CROP_EDGE；切出来是一片纯色（框在空白处）时改切它周围 LOCATE 大小并画上框。
@@ -58,11 +58,13 @@ pub fn keep(still: platform::Still, spec: &Keep) -> Result<Kept> {
     let area = spec.context.intersect(&covered).unwrap_or(covered);
     let (w, h) = overview_size(&area);
     let window = platform::region(&still, area, w, h)?;
+    // 框本身、它的周围（至少 LOCATE 大小）与整扇窗口：旧底图上都还是原样，框画上去才指得对
+    let near: Vec<_> = [spec.crop, locate(&spec.crop, &area), area].iter().filter_map(|r| frozen::place(r, &area, (w, h))).collect();
     let mut best: Option<(usize, f64)> = None;
     for (i, b) in spec.bases.iter().enumerate() {
         let Ok(before) = platform::read_png(Path::new(&b.path)) else { continue };
-        let d = frozen::scene_diff(&before, &window);
-        if d <= frozen::SCENE_CHANGED && best.is_none_or(|(_, bd)| d < bd) {
+        let Some(d) = frozen::same_scene(&before, &window, &near) else { continue };
+        if best.is_none_or(|(_, bd)| d < bd) {
             best = Some((i, d));
         }
     }

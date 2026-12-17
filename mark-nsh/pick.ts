@@ -41,6 +41,7 @@ export type Draft = {
   rect: Rect; // 屏幕上框出来的范围（点为 1×1）
   area?: Rect;
   text?: string;
+  ocr?: boolean; // text 是截图识别出来的，可能认错字
   point?: Point; // 选中整扇窗口（或几乎整扇）时点下的那一点
   marks?: Rect[]; // 框文字：每行一段的高亮（选中的那些字），rect 是它们的外框
   scene?: Scene; // 选中那一刻冻结的现场（截图，区域另有框里的字与元素）；文字没有
@@ -198,7 +199,8 @@ async function textDraft(read: TextRead, fallback?: Rect): Promise<Draft> {
         return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y };
       })
     : (fallback ?? { ...os().pointer(), w: 1, h: 1 });
-  return { kind: "text", text: read.text, rect, area: rect, target: await targetAt(center(rect)) };
+  const ocr = read.source === "ocr" ? { ocr: true } : {};
+  return { kind: "text", text: read.text, ...ocr, rect, area: rect, target: await targetAt(center(rect)) };
 }
 
 // ---- 悬停：最深元素，可沿链变粗变细 ----
@@ -462,7 +464,7 @@ async function pickText(from: Point, to: Point, r: Rect, at: number) {
   if (!sel.text || !rect) return missed(r, at);
   const target = await targetAt(center(rect)).catch(() => null);
   if (at !== epoch || !target) return;
-  open({ kind: "text", text: sel.text, rect, area: rect, marks: sel.fragments, target });
+  open({ kind: "text", text: sel.text, ocr: true, rect, area: rect, marks: sel.fragments, target }); // 屏上字的排布只来自识字
 }
 // 没框到字：框留着（冻结这一刻的现场，转成区域时用），框旁说没读到
 function missed(r: Rect, at: number) {
@@ -616,6 +618,7 @@ function commit(d: Draft): Draft["saved"] {
     ...(d.targets ? { targets: d.targets } : {}),
     ...(d.moveTo ? { moveTo: d.moveTo } : {}),
     text: d.text ?? partsText(d),
+    ...(d.ocr ? { ocr: true } : {}),
     ...(place ? { place } : {}),
     shots: [],
     at: new Date().toISOString(),

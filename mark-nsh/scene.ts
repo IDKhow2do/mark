@@ -2,7 +2,7 @@
  * [INPUT]: 依赖 system 的 os()（权限、释放冻结、读条目）与 osAsync()（冻结整屏、写图、框里的字与元素），overview 的分组与取舍规则，
  *           projects 的 amend / pad，geometry 的 clampRect / union，ui 的提示。
  * [OUTPUT]: 提供 Scene、catchScene（选中那一刻冻结现场）、readScene（区域：同时读框里的字与元素）、readElement（元素：读它上面的字），
- *           keepScene（确认后按画面挑或新写底图、写细节图与必要时的全貌图，补写字与元素，重画概览）、dropScene（放弃即释放）、shotRects（切哪里）。
+ *           keepScene（确认后按画面挑或新写底图、写细节图与必要时的全貌图，补写字（截图识别的另标 ocr）与元素，重画概览）、dropScene（放弃即释放）、shotRects（切哪里）。
  * [POS]: 拾取的「现场」。截图在点下或框完的那一刻就冻结在内存里，之后输入框出现、键盘焦点与前台怎么变都不影响；
  *        确认才写进项目文件夹（同一扇窗口同一画面一张 overview-<k>.png，小范围另有 NNN-crop.png，框挤时另有 NNN-context.png），
  *        放弃（Esc、点别处、换成框文字）即释放。哪几条算同一扇窗口、要不要细节图与全貌图由 overview.ts 定。
@@ -10,7 +10,7 @@
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 import { bound, clampRect, union } from "./geometry";
-import type { Element, Item, MoveTo, Point, Rect, Target } from "./os";
+import type { Element, Item, MoveTo, Point, Rect, Target, TextRead } from "./os";
 import { basePath, crowded, marksOf, needsCrop, overviewsFor, redraw } from "./overview";
 import { amend, pad } from "./projects";
 import { os, osAsync } from "./system";
@@ -18,10 +18,15 @@ import { notify } from "./ui";
 
 export type Scene = {
   frozen: Promise<number | null>; // 冻结整屏的编号；没有屏幕录制授权或截图失败为 null
-  text?: Promise<string | undefined>; // 区域：框里的字（先原生选区，再 OCR）
+  text?: Promise<Read | undefined>; // 区域：框里的字（先原生选区，再 OCR）；元素：它上面的字
   inside?: Promise<Element[]>; // 区域：完整落在框里的元素
   done: boolean; // 已落盘或已放弃，不再处理
 };
+
+// 读到的字与它是不是截图识别出来的（识别的可能认错字，mark.md 里另写，叫 Agent 以图为准）
+type Read = { text: string; ocr: boolean };
+const searchable = (text: string, source: TextRead["source"]): Read | undefined =>
+  text.trim() ? { text: text.trim(), ocr: source === "ocr" } : undefined;
 
 // 选中那一刻：截下点所在的整块屏。批注 Mark 自己时留下把手与面板
 export function catchScene(at: Point, includeSelf: boolean): Scene {
@@ -37,7 +42,7 @@ export function catchScene(at: Point, includeSelf: boolean): Scene {
 export function readScene(scene: Scene, rect: Rect) {
   scene.text = osAsync()
     .readText(rect)
-    .then((read) => read.text.trim() || undefined)
+    .then((read) => searchable(read.text, read.source))
     .catch(() => undefined);
   scene.inside = osAsync()
     .elementsIn(rect)
@@ -47,11 +52,11 @@ export function readScene(scene: Scene, rect: Rect) {
 // 元素：读它上面的字，供 Agent grep 定位。先用界面树里的值，没有再识别元素那一块；整扇窗口不读（太多，也说明不了是哪儿）
 export function readElement(scene: Scene, e: Element, whole: boolean) {
   const value = (e.value ?? "").trim();
-  if (value) scene.text = Promise.resolve(value.slice(0, SEARCHABLE));
+  if (value) scene.text = Promise.resolve({ text: value.slice(0, SEARCHABLE), ocr: false });
   else if (!whole)
     scene.text = osAsync()
       .readText(e.frame)
-      .then((read) => read.text.trim().slice(0, SEARCHABLE) || undefined)
+      .then((read) => searchable(read.text.slice(0, SEARCHABLE), read.source))
       .catch(() => undefined);
 }
 
@@ -137,7 +142,7 @@ export async function keepScene(
   if (!text && !inside?.length) return;
   amend(path, n, (item) => ({
     ...item,
-    ...(text && !item.text ? { text } : {}),
+    ...(text && !item.text ? { text: text.text, ...(text.ocr ? { ocr: true } : {}) } : {}),
     ...(inside?.length ? { inside } : {}),
   }));
 }

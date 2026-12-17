@@ -93,6 +93,7 @@ export type Item = {
   area?: Rect; // 框选或点的范围（点为 1×1）
   point?: Point; // 选中整扇窗口（或几乎整扇）时点下的那一点：说明人指的是窗口的哪儿
   text?: string; // 选中或识别出的文字；区域为框里识别出的字
+  ocr?: boolean; // text 是截图识别出来的（不是界面上的原文）：可能认错字，以图为准
   place?: string; // 给人与 Agent 读的位置：应用、窗口、范围在窗口里的方位（pt 与百分比）
   inside?: Element[]; // 完整落在框里的界面元素（至多 20 个），只有区域有
   overview?: { k: number; area: Rect }; // 画在 shots/overview-<k>.png 上；area 为那扇窗口底图覆盖的全局范围
