@@ -1,15 +1,15 @@
 /**
- * [INPUT]: 依赖 ../design/tokens.json 的通用设计变量、NSH 的 Image / Text / View / createMotion / effect / platform / reduceMotion，
+ * [INPUT]: 依赖 ../design/tokens.json 的通用设计变量、NSH 的 Image / Text / View / createMotion / createAnimatedValue / signal / cleanup / effect / platform / reduceMotion，
  *           icons/ 下的 Lucide 线性图标。
  * [OUTPUT]: 提供变量：C（颜色）、F（字族）、T（字号）、R（圆角）、S（阴影）、SP（间距）、Z（控件尺寸）、M（时长与比例，含拾取高亮的 dwell 与 slop、换粒度后层级的 crumb、按住说话的 talkHold）、
  *           SPRING（四种弹簧，hover 给拾取高亮）、STATE（交互状态：静止、悬停、按下、开、强开、焦点、禁用）、alpha、VEIL、SCRIM（看大图的压暗层）、INK（截图标注的十二色、四档粗细、马赛克格子、最近颜色的个数与压暗）；
- *           材质：paper（纸面）、glass（玻璃珠，只给把手）、material；动效：ease、springy、layoutSpring、glide（框在目标间滑过去）、enter；
+ *           材质：paper（纸面）、glass（玻璃珠，只给把手）、material；动效：ease、springy、layoutSpring、glide（框在目标间滑过去）、enter、inkCaret（自己画的墨线光标，与 Looper 输入框同一套手感）、sendPop（有字可记时记下键弹一下）；
  *           组件：Icon、ToolButton、Toggle、Switch（滑块开关）、Segment（几选一的分段）、Keycap（键帽：快捷键的显示与录制框）、Group、Separator、Tip、Notice（提醒条）、Badge（一行等宽数字，超过 99 写 99+，字多了横向变长；badgeText / badgeWidth）、CountBadge、Button、Label、Dot（提醒小点：有新版本）。
  * [POS]: Mark 唯一的视觉入口。数值全部取自设计变量；朱红 action-mark 只给批注标记。
  *        其他文件只用这里的变量与组件，不写颜色、时长、阴影（probes/mark-tokens.mjs 守着）。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
-import { createMotion, effect, Image, platform, reduceMotion, Text, View, type JSX, type KeyEvent, type Motion, type MotionChannel, type ViewRef } from "nsh";
+import { cleanup, createAnimatedValue, createMotion, effect, Image, platform, reduceMotion, signal, Text, View, type Bounds, type JSX, type KeyEvent, type Motion, type MotionChannel, type ViewRef } from "nsh";
 import tokens from "../design/tokens.json";
 import check from "./icons/check.svg";
 import chevronDown from "./icons/chevron-down.svg";
@@ -287,6 +287,97 @@ export function glide(m: Motion, to: { [K in MotionChannel]?: number }, jump = f
   }
   const ends = Object.fromEntries(Object.entries(to).map(([k, v]) => [k, [v, v]]));
   void m.play({ keyframes: ends, spring: physics("hover") });
+}
+// 打字的手感（与 Looper 输入框同一套：stem-kernel looper/app/typing.tsx）：笔尖快、拖尾慢的两根弹簧，落点一顿，停手才呼吸
+const CARET = {
+  nib: { stiffness: 900, damping: 52 }, // 笔尖：快，几乎不过冲
+  tail: { stiffness: 240, damping: 28 }, // 拖尾：慢，两者之间那一段就是那抹淡墨
+  tailInk: 0.12, // 拖尾的浓淡
+  beat: { keyframes: [1, 1.16, 1], ms: 150 }, // 每敲一个字纵向一顿
+  rest: 520, // 停手多久开始呼吸
+  breath: { keyframes: [1, 1, 0.1, 1], ms: 1150 }, // 呼吸一次
+  pop: { keyframes: [1, 1.22, 0.94, 1], ms: 380 }, // 有字可记时记下键弹一下
+};
+// 自己画的光标：输入框 caret={false} 藏起系统光标，onCaretMove 把位置交给 move，view 叠在输入框上（同一个定位框）。
+// 每敲一下顺着弹簧滑到下一个字后面，身后拖一抹淡墨转眼收进笔尖；落点轻轻一顿；敲着时不闪，停手后慢慢呼吸。
+// 换行、第一次落下、减少动效时直接落位，不拖
+export function inkCaret(color: string) {
+  const x = createAnimatedValue(0);
+  const y = createAnimatedValue(0);
+  const tail = createAnimatedValue(0);
+  const beat = createAnimatedValue(1);
+  const breath = createAnimatedValue(1);
+  const height = signal(0);
+  const on = signal(false);
+  let placed = false;
+  let lastX = 0;
+  let lastY = 0;
+  let rest: ReturnType<typeof setTimeout> | undefined;
+  cleanup(() => clearTimeout(rest));
+  const wake = () => {
+    void breath.stop();
+    breath.set(1);
+    clearTimeout(rest);
+    rest = setTimeout(
+      () => void breath.keyframes(CARET.breath.keyframes, { duration: CARET.breath.ms, iterations: "infinite", easing: "easeInOut" }),
+      CARET.rest,
+    );
+  };
+  return {
+    move(b: Bounds) {
+      if (!b.size.height) return;
+      const nx = b.origin.x;
+      const ny = b.origin.y;
+      height.set(b.size.height);
+      if (!placed || reduceMotion() || Math.abs(ny - lastY) > 1) {
+        x.set(nx);
+        tail.set(nx);
+        y.set(ny);
+      } else if (nx !== lastX) {
+        void x.spring(nx, CARET.nib);
+        void tail.spring(nx, CARET.tail);
+        if (nx > lastX && !reduceMotion()) void beat.keyframes(CARET.beat.keyframes, { duration: CARET.beat.ms, easing: "easeOut" });
+      }
+      placed = true;
+      lastX = nx;
+      lastY = ny;
+      wake();
+    },
+    focus: () => (on.set(true), wake()),
+    blur: () => (on.set(false), clearTimeout(rest)),
+    view: (
+      <View style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0, pointerEvents: "none", opacity: on() && height() ? 1 : 0 }}>
+        {/* 拖尾：从拖尾点量到笔尖，横向拉成那么长 */}
+        <View
+          style={{
+            position: "absolute",
+            left: 0,
+            top: 0,
+            width: 1,
+            height: height(),
+            borderRadius: 2,
+            backgroundColor: color,
+            opacity: CARET.tailInk,
+            transformOrigin: "0% 50%",
+            transform: [{ translateX: tail }, { translateY: y }, { scaleX: x.sub(tail) }],
+          }}
+        />
+        <View style={{ position: "absolute", left: 0, top: 0, transform: [{ translateX: x }, { translateY: y }] }}>
+          <View testID="ink-caret" style={{ width: 2, height: height(), borderRadius: 1, backgroundColor: color, opacity: breath, transform: [{ scaleY: beat }] }} />
+        </View>
+      </View>
+    ),
+  };
+}
+// 有字可记时记下键弹一下：typed(之前能不能记, 现在能不能记) 在不能变能时弹；scale 接到按钮外层的 transform
+export function sendPop() {
+  const scale = createAnimatedValue(1);
+  return {
+    scale,
+    typed(was: boolean, now: boolean) {
+      if (!was && now && !reduceMotion()) void scale.keyframes(CARET.pop.keyframes, { duration: CARET.pop.ms, easing: "easeOut" });
+    },
+  };
 }
 // 浮层出现：从锚点方向浮出 4pt，解释「它是从这里来的」；150ms 内落定，不挡打字
 export function enter(dy = 4, scale = 1) {

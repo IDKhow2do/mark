@@ -163,6 +163,19 @@ test("输入框多行：⇧回车换行、回车记下；长到 8 行为止，�
   await app.waitUntil(() => app.texts().some((t) => t.startsWith("第一行\n第二行")));
 });
 
+test("打字的手感与 Looper 一样：系统光标换成自己画的墨线光标；记下键要写了字才亮", async () => {
+  // 墨线光标跟着字滑：无头里没有焦点与光标位置事件，只能真机看；这里看记下键的两种样子
+  const app = await mark();
+  await app.press("pick");
+  await tap(app, 960, 540);
+  await app.waitFor("composer");
+  expect(app.accessibility("save")?.label).toBe("先写一句再记下");
+  await app.type("note", "按钮太挤");
+  await app.waitUntil(() => app.accessibility("save")?.label === "记下 · 回车");
+  await app.clear("note");
+  await app.waitUntil(() => app.accessibility("save")?.label === "先写一句再记下");
+});
+
 test("一套手势：拖动框区域，⌥ 单击记位置，文字开关开着时拖动框文字；没有工具下拉", async () => {
   const app = await mark();
   await app.press("pick");

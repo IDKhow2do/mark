@@ -1,21 +1,23 @@
 /**
  * [INPUT]: 依赖 pick 的草稿、批注文字、空回车的提醒 nudge 与确认动作，geometry 的 anchorNear，prompt 的 describe，
- *           design 的纸面与图标，self 的部件登记，talk 的按住说话状态，attach 的图片指代与原子编辑，Attachments 的缩略图，NSH Image / View / Text / signal 与 nsh/base 的 Input。
+ *           design 的纸面、图标与打字手感（inkCaret、sendPop），self 的部件登记，talk 的按住说话状态，attach 的图片指代与原子编辑，Attachments 的缩略图，NSH Image / View / Text / signal 与 nsh/base 的 Input。
  * [OUTPUT]: 提供 Composer：贴着框出现的输入框，COMPOSER 尺寸常量，composerSize（随行数长高后的尺寸）。
  * [POS]: Stage 里的就地输入。位置只由框决定：框下边外侧，放不下去上边外侧，都放不下（几乎整屏）进框里右下角；
  *        始终留在本屏可见区内。回车记下，⇧回车换行，最多长到 8 行，再多就在框里滚动。
  *        粘贴图片：这条立刻记下，光标处插入「[图片 #k]」（删到它整块删掉），输入框下方一排缩略图（悬停出 ×，点开看大图），框跟着长高。
  *        从截图来的一条（截图里点「批注」）：下方是截下的图（带画的标注），不出「读文字」；不写字回车也记下（记作「见图」）。
  *        按住说话时标题行换成「正在听… 松开 ⌃ 结束」与波形，听到的字直接进输入框；没听成时那一行写原因。
+ *        打字的手感与 Looper 输入框一样：系统光标换成 design 的 inkCaret（朱红墨线，弹簧滑过去、身后一抹淡墨、停手才呼吸）；
+ *        还得写一句才能记时记下键是淡的，写上第一个字它变朱红并弹一下（sendPop）。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 import { Image, signal, Text, View, type InputRef } from "nsh";
 import { Input } from "nsh/base";
 import { imageNo, keepAtomic, tokenOf } from "./attach";
 import { Attachments, hasUndo } from "./Attachments";
-import { C, ease, enter, F, Icon, material, paper, R, S, SP, T, Z, type Glyph } from "./design";
+import { C, ease, enter, F, Icon, inkCaret, material, paper, R, S, sendPop, SP, T, Z, type Glyph } from "./design";
 import { anchorNear, toLocal, type Screen } from "./geometry";
-import { draft, nudge, pasteShot, readArea, save, say, type Draft } from "./pick";
+import { draft, needsWords, nudge, pasteShot, readArea, save, say, type Draft } from "./pick";
 import { describe } from "./prompt";
 import { part } from "./self";
 import { talk, talkKey } from "./talk";
@@ -43,6 +45,10 @@ export function Composer(p: { screen: Screen }) {
   const at = () => toLocal({ ...anchorNear(d().rect, size(), p.screen.visible, tallest(d()), composerSize(d(), 0).h), ...size() }, p.screen);
   // 从目标一侧浮出：在目标下方就从上往下落 4pt，同时由 0.97 放大到 1
   const motion = enter(d().rect.y > at().y ? 4 : -4, 0.97);
+  // 打字的手感（与 Looper 输入框同一套）：自己画的墨线光标；能记下了记下键弹一下，之前是淡的
+  const ink = inkCaret(C.mark);
+  const pop = sendPop();
+  const ready = () => !needsWords(d()) || !!say().trim();
   return (
     <View
       ref={ref}
@@ -96,9 +102,14 @@ export function Composer(p: { screen: Screen }) {
           paddingRight: 3,
         }}
       >
+        <View style={{ flex: 1, position: "relative", height: inputHeight(textHeight()) }}>
         <Input
           ref={(r) => (input = r)}
           testID="note"
+          caret={false}
+          onCaretMove={(e) => ink.move(e.bounds)}
+          onFocus={ink.focus}
+          onBlur={ink.blur}
           autoFocus
           multiline
           submitBehavior="submit"
@@ -107,7 +118,9 @@ export function Composer(p: { screen: Screen }) {
           onChange={(e) => {
             // 「[图片 #k]」是一整块：删到它就整块删，往它中间打字挪到它后面
             const kept = keepAtomic(say(), e.value);
+            const was = ready();
             say.set(kept.value);
+            pop.typed(was, ready());
             if (kept.caret !== undefined) queueMicrotask(() => input?.setSelection(kept.caret!));
             nudge.set(false);
           }}
@@ -119,36 +132,39 @@ export function Composer(p: { screen: Screen }) {
           }}
           onSubmit={save}
           style={{
-            flex: 1,
+            width: "100%",
             height: inputHeight(textHeight()),
             lineHeight: COMPOSER.line,
             fontFamily: F.ui,
             fontSize: T.base,
             color: C.ink,
             placeholderColor: C.faint,
-            caretColor: C.mark,
           }}
         />
+        {ink.view}
+        </View>
+        <View style={{ transform: [{ scale: pop.scale }] }}>
         <View
           testID="save"
           role="button"
-          accessibilityLabel="记下 · 回车"
-          tooltip="记下 · 回车"
+          accessibilityLabel={ready() ? "记下 · 回车" : "先写一句再记下"}
+          tooltip={ready() ? "记下 · 回车" : "先写一句再记下"}
           onPress={save}
           style={{
             ...ease(),
             width: 28,
             height: 28,
             borderRadius: R.button - 3,
-            backgroundColor: C.mark,
+            backgroundColor: ready() ? C.mark : C.raised,
             alignItems: "center",
             justifyContent: "center",
             cursor: "pointer",
           }}
-          hoverStyle={{ backgroundColor: C.markHover }}
+          hoverStyle={ready() ? { backgroundColor: C.markHover } : undefined}
           activeStyle={{ transform: "scale(0.94)" }}
         >
-          <Icon name="check" size={15} color={C.inverse} />
+          <Icon name="check" size={15} color={ready() ? C.inverse : C.faint} />
+        </View>
         </View>
       </View>
       {d().picture ? (

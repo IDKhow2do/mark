@@ -1,7 +1,7 @@
 {
   "Attachments": "Attachments.tsx:152",
   "BeforeAfter": "Library.tsx:268",
-  "Composer": "Composer.tsx:38",
+  "Composer": "Composer.tsx:40",
   "FolderPage.actions": "Library.tsx:420",
   "FolderPage.addMore": "Library.tsx:421",
   "Grip": "Handle.tsx:132",
