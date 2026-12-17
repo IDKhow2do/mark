@@ -1,7 +1,7 @@
 // [INPUT]: 依赖 types 的 Rect；平台模块提供的 Still（选中那一刻冻结的一整屏）。
 // [OUTPUT]: 提供 hold / take / forget（冻结现场的暂存，按编号），place（全局范围换成图上像素），fit（缩到长边不超过给定值），
 //           Image / Canvas（RGBA 图与画布）、Mark 与 draw_marks（细朱红框、点下处的圈、箭头与编号牌）、place_labels（编号牌放哪）、
-//           scene_diff 与 SCENE_CHANGED（两张图变了的格子占几成、超过多少算换了画面）、same_scene（旧底图还能不能给这一条用：整幅与框的周围都没变）、flat（是不是一片纯色），以及 crop_rgba、shrink_rgba。
+//           scene_diff 与 SCENE_CHANGED（两张图变了的格子占几成、超过多少算换了画面）、same_scene（旧底图还能不能给这一条用：整幅与框的周围都没大变，框里是选中那一刻的样子）、flat（是不是一片纯色），以及 crop_rgba、shrink_rgba。
 // [POS]: mark-os 里截图的跨平台部分。截图在选中那一刻就冻结（此后焦点怎么变都不影响），确认时才切图落盘，放弃就丢。
 //        编号牌放在框外左上方，放不下才换边或放进框里，牌与牌不互相压。取屏与编码 PNG 归平台模块，写哪几张图归 shots；
 //        这里只管暂存与像素运算，纯 Rust，单测覆盖。
@@ -354,14 +354,18 @@ pub fn scene_diff(a: &Image, b: &Image) -> f64 {
 /// scene_diff 超过它算换了画面（变了的格子占一成以上），另起一张概览。光标闪烁、悬停高亮、一行选中这类小变化在它以下；
 /// 滚动、换页、换标签都在它以上（框按屏幕位置画，滚过了旧框就对不上）。
 pub const SCENE_CHANGED: f64 = 0.10;
-/// 框本身、框的周围变了的格子超过它，旧底图上这个位置已不是框住的东西。
+/// 框的周围、整扇窗口变了的格子超过它，旧底图上这一片已不是当时的样子。
 pub const NEAR_CHANGED: f64 = 0.15;
+/// 框里变了的格子超过它就不沿用旧底图：框住的东西要是这一条选中那一刻的样子（还在出字的对话多出一行也算变了）。
+/// 只容得下光标闪一下这种零星的变化。
+pub const BOX_CHANGED: f64 = 0.03;
 
-/// before 能不能当 now 这一条的底图：整幅变了的格子不过 SCENE_CHANGED，且 near 里每一块（框本身、框的周围、整扇窗口，now 上的像素）
-/// 都不过 NEAR_CHANGED。只看整幅不够：白板大半是空白，拖开几百 pt 变的格子也不到一成，框就按屏幕位置画到了拖动前的东西上。
-/// 框本身管小拖动（框住的便签挪了 40 pt），周围管框在空白处时。框指的是什么才是要保住的。
+/// before 能不能当 now 这一条的底图：整幅变了的格子不过 SCENE_CHANGED，框里（boxed）不过 BOX_CHANGED，
+/// near 里每一块（框的周围、整扇窗口，now 上的像素）不过 NEAR_CHANGED。
+/// 只看整幅不够：白板大半是空白，拖开几百 pt 变的格子也不到一成，框就按屏幕位置画到了拖动前的东西上；
+/// 对话还在出字时，框里多出的一行在整幅里也不显。框里的画面必须是选中那一刻的，周围管框在空白处时。
 /// 尺寸不同的两张不算同一画面（框按比例换算会错位）。返回整幅的差，越小越像。
-pub fn same_scene(before: &Image, now: &Image, near: &[Px]) -> Option<f64> {
+pub fn same_scene(before: &Image, now: &Image, boxed: Option<Px>, near: &[Px]) -> Option<f64> {
     if (before.w, before.h) != (now.w, now.h) {
         return None;
     }
@@ -369,11 +373,15 @@ pub fn same_scene(before: &Image, now: &Image, near: &[Px]) -> Option<f64> {
     if d > SCENE_CHANGED {
         return None;
     }
-    near.iter().all(|&r| near_diff(&before.cut(r), &now.cut(r)) <= NEAR_CHANGED).then_some(d)
+    let changed = |r: Px| near_diff(&before.cut(r), &now.cut(r));
+    if boxed.is_some_and(|r| changed(r) > BOX_CHANGED) {
+        return None;
+    }
+    near.iter().all(|&r| changed(r) <= NEAR_CHANGED).then_some(d)
 }
 
 /// 框本身、框的周围差多少：有东西的格子里变了几成（0–1）。都缩到 48×48 格；格子与底色（before 里最多的那种颜色）
-/// RGB 差之和超过 3×INKED 算有东西，前后差之和超过 3×INKED 算变了；分母是前后任一张有东西的格子，至少一成格子。
+/// RGB 差之和超过 3×INKED 算有东西，前后差之和超过 3×INKED 算变了；分母是前后任一张有东西的格子，至少五十分之一的格子（零星的光标不至于算成大变）。
 /// 按有东西的格子算：白板大半是空白，便签挪走那一块在整块里只占几成，在有东西的格子里几乎全变了。
 /// INKED 比悬停高亮（浅灰底，约 23）大：高亮一行不算变了；字、便签、图标挪了才算。
 pub fn near_diff(a: &Image, b: &Image) -> f64 {
@@ -642,28 +650,55 @@ mod tests {
         for (dx, dy) in [(10, 0), (40, 0), (0, 40), (150, 0), (300, 100), (-200, -60)] {
             let now = board(3, dx, dy, 1.0);
             assert!(scene_diff(&before, &now) <= SCENE_CHANGED, "空白多，单看整幅分不出：{dx},{dy}");
-            assert_eq!(same_scene(&before, &now, &on_note), None, "框在便签上，拖动 {dx},{dy}");
-            assert_eq!(same_scene(&before, &now, &blank), None, "框在便签之间的空白，拖动 {dx},{dy}");
+            assert_eq!(same_scene(&before, &now, Some(on_note[0]), &on_note[1..]), None, "框在便签上，拖动 {dx},{dy}");
+            assert_eq!(same_scene(&before, &now, Some(blank[0]), &blank[1..]), None, "框在便签之间的空白，拖动 {dx},{dy}");
         }
         for zoom in [0.8, 0.9, 1.25] {
             let now = board(3, 0, 0, zoom);
-            assert_eq!(same_scene(&before, &now, &on_note), None, "框在便签上，缩放 {zoom}");
-            assert_eq!(same_scene(&before, &now, &blank), None, "框在空白，缩放 {zoom}");
+            assert_eq!(same_scene(&before, &now, Some(on_note[0]), &on_note[1..]), None, "框在便签上，缩放 {zoom}");
+            assert_eq!(same_scene(&before, &now, Some(blank[0]), &blank[1..]), None, "框在空白，缩放 {zoom}");
         }
-        assert!(same_scene(&before, &board(3, 0, 0, 1.0), &on_note).is_some(), "没动");
+        assert!(same_scene(&before, &board(3, 0, 0, 1.0), Some(on_note[0]), &on_note[1..]).is_some(), "没动");
         let mut cursor = board(3, 0, 0, 1.0);
         cursor.canvas().fill(232, 206, 234, 224, [0x30; 3]); // 便签里多了一个光标
-        assert!(same_scene(&before, &cursor, &on_note).is_some(), "光标闪一下不算换画面");
+        assert!(same_scene(&before, &cursor, Some(on_note[0]), &on_note[1..]).is_some(), "光标闪一下不算换画面");
+    }
+
+    /// 一页对话：几段字，出字中的那段 lines 行。
+    fn chat(lines: i64) -> Image {
+        let (w, h) = (1180, 780);
+        let mut img = image(w, h);
+        let mut c = img.canvas();
+        c.fill(0, 0, w as i64, h as i64, WHITE);
+        for k in 0..6 {
+            c.fill(200, 60 + k * 26, 1000, 66 + k * 26, [0x30; 3]);
+        }
+        for k in 0..lines {
+            c.fill(200, 260 + k * 26, 1000, 266 + k * 26, [0x30; 3]);
+        }
+        img
+    }
+
+    #[test]
+    fn a_chat_still_writing_inside_the_box_is_a_new_scene_but_one_above_it_is_not() {
+        let before = chat(10);
+        let now = chat(11); // 打字的工夫，对话又出了一行
+        assert!(scene_diff(&before, &now) <= SCENE_CHANGED, "整幅里一行不显");
+        let whole = Px { x: 0, y: 0, w: 1180, h: 780 };
+        let answer = Px { x: 180, y: 240, w: 840, h: 400 }; // 框住正在出字的那段
+        assert_eq!(same_scene(&before, &now, Some(answer), &[whole]), None, "框里多了一行");
+        let question = Px { x: 180, y: 50, w: 840, h: 170 }; // 框住上面已经写完的那段
+        assert!(same_scene(&before, &now, Some(question), &[whole]).is_some(), "框里没变");
     }
 
     #[test]
     fn a_hovered_row_inside_the_box_keeps_the_scene() {
         let list = light_page(false);
         let row = [Px { x: 300, y: 290, w: 700, h: 38 }, Px { x: 280, y: 160, w: 860, h: 300 }, Px { x: 0, y: 0, w: 1180, h: 780 }];
-        assert!(same_scene(&list, &hover_row(0xe8), &row).is_some(), "框住的那行悬停变浅灰");
+        assert!(same_scene(&list, &hover_row(0xe8), Some(row[0]), &row[1..]).is_some(), "框住的那行悬停变浅灰");
         let mut wider = image(1180, 790);
         wider.canvas().fill(0, 0, 1180, 790, WHITE);
-        assert_eq!(same_scene(&list, &wider, &[]), None, "尺寸不同");
+        assert_eq!(same_scene(&list, &wider, None, &[]), None, "尺寸不同");
     }
 
     #[test]
