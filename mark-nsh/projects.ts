@@ -5,7 +5,7 @@
  * [OUTPUT]: 提供 projects / currentProject / itemsOf（随 version 刷新）、current、loadCurrent、ensureCurrent、
  *           createProject、renameProject、choose、reveal、revealItem（在访达里选中这一条的文件）、copyPrompt、copySay（复制一条的原话）、editSay、removeItem、record、amend（后台补写一条）、addShots、
  *           findProject、refresh、attempt、pad、attachPaste（粘贴图片进 shots/，后台读剪贴板，返回存成的文件名）、
- *           pasteImageItem（一张图自成一条）、saveImageItem（截图或钉图的 PNG 字节存进当前组，自成一条）、removePasted（去掉一张粘贴的图与说明里的指代，M.toast 内可撤销，过了才删文件），以及 savedTick（每记下一条加一）、lastMade（这次运行里最后记下、
+ *           pasteImageItem（一张图自成一条）、saveImageItem（截图或钉图的 PNG 字节存进当前组，自成一条，可带一句说明）、removePasted（去掉一张粘贴的图与说明里的指代，M.toast 内可撤销，过了才删文件），以及 savedTick（每记下一条加一）、lastMade（这次运行里最后记下、
  *           还在的那一条）与 undoLast（删掉它）。
  * [POS]: 项目即文件夹的界面侧状态。当前项目只是一条偏好（存 NSH Storage）；批注本身都在文件夹里。
  *        复制当前组的提示词即合上它（交出去了）：之后没有当前组，下一条记下时才建新组。
@@ -223,8 +223,8 @@ export async function pasteImageItem(path: string): Promise<Item | undefined> {
 }
 // 截图（或钉图）存进当前组：一张图自成一条（kind image），图存成 shots/NNN-paste.png（与粘贴的图同一套编号与显示）。
 // 没有当前组时先建一个；写不了图就撤掉这条。返回记在哪个组、第几条
-export async function saveImageItem(bytes: Uint8Array): Promise<{ project: Project; item: Item } | undefined> {
-  const made = record({ kind: "image", say: "", shots: [], at: new Date().toISOString() });
+export async function saveImageItem(bytes: Uint8Array, say = ""): Promise<{ project: Project; item: Item } | undefined> {
+  const made = record({ kind: "image", say, shots: [], at: new Date().toISOString() });
   if (!made) return undefined;
   const name = nextImageName(made.item.n, new Set());
   try {

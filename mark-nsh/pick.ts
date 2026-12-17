@@ -6,7 +6,7 @@
  * [OUTPUT]: 提供 Draft、picking、textOn（文字开关）、access（有没有辅助功能授权）、hovered、box、draft、say、nudge（空回车的提醒）、pins、reading、
  *           adding（按着 ⇧：往开着的这一条里加元素）、groupable，
  *           whisper（框旁的一句话：正在识别、没读到字）、textLines（预读的屏上文字）、selecting（拖动中选中的字与每行高亮），
- *           以及 start、stop、annotateShot（截图里点「批注」：截下的图当一条区域批注，直接开输入框）、toggleText、undo、hover、step（外框相同的几级一次跳过）、crumb / showsCrumb（换粒度后小签上露层级）、chosen、down、drag、up、save、needsWords、pasteShot、readArea、asArea、targetAt，
+ *           以及 start、stop、annotateShot（截图里点「批注」：截下的图当一条区域批注，直接开输入框；截图下方已写了话就带着它直接记下）、toggleText、undo、hover、step（外框相同的几级一次跳过）、crumb / showsCrumb（换粒度后小签上露层级）、chosen、down、drag、up、save、needsWords、pasteShot、readArea、asArea、targetAt，
  *           和纯规则 stickiness（热区：不换、立刻换、停够再换）、usefulLevels / nextLevel（外框相同的几级算一级）、crumbOf（外一圈 › 这一圈 › 里一圈）。
  * [POS]: 拾取状态机。没有工具下拉，一套手势：单击选元素（↑↓ 或滚轮换粒度）、拖动框区域、⌥ 单击记位置、
  *        ⇧ 单击把元素加进开着的这一条（再点去掉）、⌘ 拖动从元素拉箭头到松手处（挪到这里，不写字也能记）；
@@ -137,7 +137,8 @@ export async function start(options: { text?: boolean; selection?: boolean; keep
 
 // 截图里点「批注」：截下的图（带画的标注）当作一条区域批注的图，直接开输入框（锚在选区上）。
 // 不写字也能记：画上去的框与箭头就是说明（记作「见图」）；Esc 连同这条一起丢掉（还没记下，不留空条）；回车记下后退出拾取
-export function annotateShot(d: Draft) {
+// said：截图下方那一行已经写好的话，带着它直接记下，不再开输入框
+export function annotateShot(d: Draft, said = "") {
   if (picking()) stop();
   epoch++;
   reset();
@@ -146,6 +147,9 @@ export function annotateShot(d: Draft) {
   access.set(os().permissions().accessibility);
   picking.set(true);
   open(d);
+  if (!said) return;
+  say.set(said);
+  save();
 }
 const SHOT_SAY = "见图";
 async function keepShot(path: string, n: number, bytes: Uint8Array) {

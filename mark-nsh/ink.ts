@@ -1,8 +1,8 @@
 /**
  * [INPUT]: 依赖 design 的 INK（十二色、四档粗细、荧光笔、编号与马赛克格子）、C / F / T（白与墨、字族与字重），os.ts 的 Point、Rect、Snap，NSH 的 OffscreenCanvas 与 Canvas 的 2D 上下文类型。
  * [OUTPUT]: 提供 Tool / Kind / KINDS / Size / Style / Shape（截图标注：形状、箭头、画笔、文字、编号、打码六个工具，每个工具几种样式）、
- *           arrowHead（箭头的三角）、curveControl（弯箭头的控制点）、shapeBox（形状的外框）、badgeText（编号写什么：数字或字母）、hitShape（橡皮擦点中了哪一笔）、
- *           drawShapes（把形状画进任意 2D 上下文：屏上的 Canvas、工具条里的样式小样与导出的 OffscreenCanvas 共用一套画法）、
+ *           arrowHead（箭头的三角）、tracesPath（哪种笔记下整串点：画笔与手写箭头）、smoothPath（把手画的一串点磨顺）、shapeBox（形状的外框）、badgeText（编号写什么：数字或字母）、hitShape（橡皮擦点中了哪一笔）、
+ *           textExtent（一段字大概多宽多高：截图里打字的输入框跟着长），drawShapes（把形状画进任意 2D 上下文：屏上的 Canvas、工具条里的样式小样与导出的 OffscreenCanvas 共用一套画法）、
  *           Hsv / parseHex / hexOf / hsvOf（自选颜色：读人写的十六进制，与色相、饱和、明度互换），
  *           renderPng（选区的原图加标注画成 PNG 字节，原分辨率）与 useRenderer（换掉导出，预览与测试用：无头测试里没有离屏画布）。
  * [POS]: 截图的画法。标注一直是矢量（形状列表），只在导出时才画成像素；屏上看到的与导出的是同一个函数画的。
@@ -16,7 +16,7 @@ import type { Point, Rect, Snap } from "./os";
 // ---- 工具与样式：一个工具几种样式，工具条上一个按钮，样式在它的二级菜单里 ----
 export const KINDS = {
   shape: ["rect", "round", "ellipse", "line"],
-  arrow: ["single", "double", "curve", "taper"],
+  arrow: ["single", "curve", "taper"],
   pen: ["pen", "marker"],
   text: ["plain", "label"],
   number: ["solid", "ring", "letter"],
@@ -27,7 +27,7 @@ export type Kind = (typeof KINDS)[Tool][number];
 export type Size = 0 | 1 | 2 | 3;
 // fill 只对矩形、圆角矩形、椭圆有用：实心
 export type Style = { kind: Kind; color: string; size: Size; fill: boolean };
-// points：形状、箭头、打码为起止两点；画笔为一串点；文字与编号为一点（文字的左上、编号的圆心）
+// points：形状、直箭头、渐粗箭头、打码为起止两点；画笔与手写箭头为拖过的一串点；文字与编号为一点（文字的左上、编号的圆心）
 export type Shape = Style & { tool: Tool; points: Point[]; text?: string; n?: number };
 
 const box = (a: Point, b: Point): Rect => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) });
@@ -42,11 +42,22 @@ export function arrowHead(from: Point, b: Point, width: number, len = Math.hypot
   const half = head * 0.55;
   return [b, { x: base.x - uy * half, y: base.y + ux * half }, { x: base.x + uy * half, y: base.y - ux * half }];
 }
-// 弯箭头：控制点在中点往左偏出全长的四分之一（从 a 看向 b 的左手边）
-export function curveControl(a: Point, b: Point): Point {
-  const mx = (a.x + b.x) / 2,
-    my = (a.y + b.y) / 2;
-  return { x: mx + (b.y - a.y) * 0.25, y: my - (b.x - a.x) * 0.25 };
+// 跟着手走的一笔（画笔与手写箭头）：拖动时记下整串点，其余只记起止
+export const tracesPath = (s: Pick<Shape, "tool" | "kind">) => s.tool === "pen" || (s.tool === "arrow" && s.kind === "curve");
+// 手抖的碎点先去掉（相邻不到 2pt 的并掉），再用 Chaikin 切角磨圆两遍：线条顺，又不离开手走过的地方
+export function smoothPath(pts: Point[]): Point[] {
+  let out = pts.filter((p, i) => i === 0 || i === pts.length - 1 || Math.hypot(p.x - pts[i - 1]!.x, p.y - pts[i - 1]!.y) >= 2);
+  for (let k = 0; k < 2 && out.length > 2; k++) {
+    const next: Point[] = [out[0]!];
+    for (let i = 0; i < out.length - 1; i++) {
+      const a = out[i]!,
+        b = out[i + 1]!;
+      next.push({ x: 0.75 * a.x + 0.25 * b.x, y: 0.75 * a.y + 0.25 * b.y }, { x: 0.25 * a.x + 0.75 * b.x, y: 0.25 * a.y + 0.75 * b.y });
+    }
+    next.push(out[out.length - 1]!);
+    out = next;
+  }
+  return out;
 }
 
 // 形状占的范围（全局 pt）：太小的形状不收（误触）
@@ -80,30 +91,55 @@ function textBox(s: Shape, measure?: (line: string) => number): Rect {
   return { x: a.x, y: a.y, w, h: lines.length * px * LINE };
 }
 
+// 一段字大概占多大（截图里打字的输入框跟着它长宽、长高）
+export function textExtent(text: string, size: Size): { w: number; h: number } {
+  const t = textBox({ tool: "text", kind: "plain", color: "", size, fill: false, points: [{ x: 0, y: 0 }], text });
+  return { w: t.w, h: t.h };
+}
+
 type Base = Pick<Snap, "frame" | "blur" | "blurScale">;
+
+// 手写箭头：顺着拖过的路，笔锋从细到粗（落笔轻、越写越实）；头是两笔勾出来的，一长一短，不是规整的三角
+function drawHand(cx: CanvasRenderingContext2D, pts: Point[], w: number) {
+  const seg = pts.slice(1).map((p, i) => Math.hypot(p.x - pts[i]!.x, p.y - pts[i]!.y));
+  const total = seg.reduce((a, b) => a + b, 0) || 1;
+  let run = 0;
+  for (let i = 1; i < pts.length; i++) {
+    run += seg[i - 1]!;
+    cx.lineWidth = w * (HAND.start + (1 - HAND.start) * Math.min(1, run / total / HAND.full));
+    cx.beginPath();
+    cx.moveTo(pts[i - 1]!.x, pts[i - 1]!.y);
+    cx.lineTo(pts[i]!.x, pts[i]!.y);
+    cx.stroke();
+  }
+  // 头的朝向看最后一小段路（不看最后一个点，手在松开前常会抖一下）
+  const tip = pts[pts.length - 1]!;
+  const head = Math.min(Math.max(14, w * 4.5), total * 0.45);
+  let back = 0,
+    from = pts[0]!;
+  for (let i = pts.length - 1; i > 0; i--) {
+    back += seg[i - 1]!;
+    from = pts[i - 1]!;
+    if (back >= head * 0.8) break;
+  }
+  const a = Math.atan2(tip.y - from.y, tip.x - from.x);
+  cx.lineWidth = w;
+  cx.beginPath();
+  for (const [turn, len] of HAND.barbs) {
+    cx.moveTo(tip.x, tip.y);
+    cx.lineTo(tip.x - Math.cos(a + turn) * head * len, tip.y - Math.sin(a + turn) * head * len);
+  }
+  cx.stroke();
+}
+// 两根倒钩：张开的角度（弧度）与长短，略不对称才像手写
+const HAND = { start: 0.4, full: 0.6, barbs: [[0.5, 1], [-0.44, 0.82]] as const };
 
 function drawArrow(cx: CanvasRenderingContext2D, s: Shape, a: Point, b: Point, w: number) {
   const len = Math.hypot(b.x - a.x, b.y - a.y);
-  const head = (from: Point, tip: Point) => {
-    const [t, l, r] = arrowHead(from, tip, w, len);
-    cx.beginPath();
-    cx.moveTo(t.x, t.y);
-    cx.lineTo(l.x, l.y);
-    cx.lineTo(r.x, r.y);
-    cx.closePath();
-    cx.fill();
-    return { x: (l.x + r.x) / 2, y: (l.y + r.y) / 2 };
-  };
   switch (s.kind) {
-    case "curve": {
-      const c = curveControl(a, b);
-      const end = head(c, b);
-      cx.beginPath();
-      cx.moveTo(a.x, a.y);
-      cx.quadraticCurveTo(c.x, c.y, end.x, end.y);
-      cx.stroke();
+    case "curve":
+      drawHand(cx, smoothPath(s.points.length > 1 ? s.points : [a, b]), w);
       break;
-    }
     case "taper": {
       // 尾巴细、越往前越粗，头部更大：一整块填色
       const d = len || 1;
@@ -127,15 +163,24 @@ function drawArrow(cx: CanvasRenderingContext2D, s: Shape, a: Point, b: Point, w
       break;
     }
     default: {
-      const end = head(a, b);
-      const start = s.kind === "double" ? head(b, a) : a;
+      // 直箭头：头的底边往尖里收一点（燕尾），线收在收进去的那一点
+      const [t, l, r] = arrowHead(a, b, w, len);
+      const notch = { x: t.x + ((l.x + r.x) / 2 - t.x) * NOTCH, y: t.y + ((l.y + r.y) / 2 - t.y) * NOTCH };
       cx.beginPath();
-      cx.moveTo(start.x, start.y);
-      cx.lineTo(end.x, end.y);
+      cx.moveTo(a.x, a.y);
+      cx.lineTo(notch.x, notch.y);
       cx.stroke();
+      cx.beginPath();
+      cx.moveTo(t.x, t.y);
+      cx.lineTo(l.x, l.y);
+      cx.lineTo(notch.x, notch.y);
+      cx.lineTo(r.x, r.y);
+      cx.closePath();
+      cx.fill();
     }
   }
 }
+const NOTCH = 0.75; // 燕尾收进到头长的几成
 
 // 打码：马赛克按全局 pt 的格子对齐（拖动时格子不跳），每格取缩小底图里格子中心那一个像素放大成块；模糊把那一块底图整块放大
 const MAX_CELLS = 6000; // 格子太多时放大格子，屏上重画不卡
@@ -198,10 +243,17 @@ function drawOne(cx: CanvasRenderingContext2D, s: Shape, snap?: Base) {
         cx.globalAlpha = INK.markerAlpha;
         cx.lineCap = "butt";
       }
+      // 磨圆后过每两点的中点画二次曲线：拐弯处不再一折一折
+      const pts = smoothPath(s.points);
       cx.beginPath();
       cx.moveTo(a.x, a.y);
-      for (const p of s.points.slice(1)) cx.lineTo(p.x, p.y);
-      if (s.points.length === 1) cx.lineTo(a.x + 0.1, a.y);
+      for (let i = 1; i < pts.length - 1; i++) {
+        const p = pts[i]!,
+          q = pts[i + 1]!;
+        cx.quadraticCurveTo(p.x, p.y, (p.x + q.x) / 2, (p.y + q.y) / 2);
+      }
+      if (pts.length > 1) cx.lineTo(b.x, b.y);
+      else cx.lineTo(a.x + 0.1, a.y);
       cx.stroke();
       break;
     }
@@ -288,15 +340,9 @@ function hits(s: Shape, p: Point): boolean {
     case "shape":
       if (s.kind === "line") return nearSegment(p, a, b) <= slop;
       return inside(box(a, b), p, slop);
-    case "arrow": {
-      if (s.kind !== "curve") return nearSegment(p, a, b) <= slop + (s.kind === "taper" ? w : 0);
-      const c = curveControl(a, b);
-      const pts = Array.from({ length: 17 }, (_, i) => {
-        const t = i / 16;
-        return { x: (1 - t) ** 2 * a.x + 2 * (1 - t) * t * c.x + t * t * b.x, y: (1 - t) ** 2 * a.y + 2 * (1 - t) * t * c.y + t * t * b.y };
-      });
-      return nearPath(p, pts) <= slop;
-    }
+    case "arrow":
+      if (s.kind === "curve") return nearPath(p, s.points) <= slop;
+      return nearSegment(p, a, b) <= slop + (s.kind === "taper" ? w : 0);
     case "pen":
       return nearPath(p, s.points) <= slop * (s.kind === "marker" ? INK.marker / 2 : 1);
     case "text":

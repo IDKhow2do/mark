@@ -183,6 +183,7 @@ export const M = {
   crumb: ms(v("motion", "duration-crumb")), // 换粒度后小签上的层级停留多久
   slop: px(v("motion", "state-hover-slop")), // 拾取高亮的热区外扩，也是「进得够深」的距离
   talkHold: ms(v("motion", "duration-talk-hold")), // 按住说话：⌃ 单独按住这么久才开始听
+  double: 400, // 双击：两下之间至多隔这么久（截图里选区上连点两下即复制）
   magnet: px(v("motion", "state-dock-magnet")), // 把手的磁吸距离：离桌面外沿不到它就被吸过去
   // 把手里笔与抓手换边的一跳（皮克斯式：预备压扁、沿弧跳过去、空中拉长、落地压扁回弹）与展开朝向的滞后
   hop: {

@@ -8,6 +8,8 @@
  *           新样式都画得出、都进导出；工具键 R A P T N M E 与打字时让键、提示写键；橡皮擦点哪擦哪、拖过去一串只算一步；截图并钉住选好就钉；
  *           批注这张图（按钮与 ⌘↩）：输入框锚在选区下方、带截下的图，不写字记作「见图」，位置与标识照单击选中的控件，图存成 shots/001-crop.png，
  *           记下后截图收起、角标出现；输入框里 Esc 不留空条；写了字照写；
+ *           手感：选区外拖与单击把选区往那边拉大（画过的留着）、选区里双击复制（拿着工具不算、隔久了不算）、下方批注一行写了字回车直接记成一条（不开输入框）、不写回车复制、Esc 先清它；
+ *           打字框跟着字变宽变高、点写好的字接着改（Esc 原样、改了原地换）、写完换带底跟着换；双向箭头去掉了，手写箭头记下整串点；
  *           自选颜色：「自选」开取色器（从现在的颜色开始），认不得的值标红不收，回车用上并记进最近用过、存进 Storage "mark.snip.colors"（重开还在，坏值丢掉），导出是这个色，Esc 先收取色器再收菜单。
  * [POS]: 截图与钉图的端到端回归。钉图的缩放、透明度与拖动的算术在 pin.test.ts；真窗口里的截图、复制与钉图在 probes 的验收跑。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -122,11 +124,16 @@ test("标注：矩形、箭头、编号、文字各一笔；⌘Z 撤销、⇧⌘
   await tap(app, 600, 300);
   await tap(app, 650, 300);
   expect(ink(app)).toBe("rect arrow number:1 number:2");
-  // 选区外：不画，也不重新框（已经画了东西）
+  // 选区外拖：不画，选区往那边长（抓住右下角跟着拖），画过的都留着
   await app.press("snip-shape");
   await sweep(app, { x: 900, y: 700 }, { x: 1000, y: 800 });
   expect(ink(app)).toBe("rect arrow number:1 number:2");
-  expect(sel(app)).toEqual({ x: 200, y: 200, w: 600, h: 400 });
+  expect(sel(app)).toEqual({ x: 200, y: 200, w: 800, h: 600 });
+  // 选区外单击：那一边长到点下处
+  await tap(app, 150, 400);
+  expect(sel(app)).toEqual({ x: 150, y: 200, w: 850, h: 600 });
+  await tap(app, 500, 120);
+  expect(sel(app)).toEqual({ x: 150, y: 120, w: 850, h: 680 });
   // 文字：点下处出输入框，回车收下
   await app.press("snip-text");
   await tap(app, 300, 500);
@@ -260,7 +267,7 @@ test("没有屏幕录制授权：不截屏，说一句并打开系统设置", as
 //  工具条：三区、二级菜单、各工具记各自的样式、键盘、橡皮擦、新样式与导出
 // ============================================================================
 const TIP = 400; // duration-tooltip
-const rendered = (app: App) => JSON.parse(app.storage()["mock.render"] ?? "[]") as { tool: string; kind: string; color: string; size: number; fill: boolean; text?: string; n?: number }[];
+const rendered = (app: App) => JSON.parse(app.storage()["mock.render"] ?? "[]") as { tool: string; kind: string; color: string; size: number; fill: boolean; text?: string; n?: number; points: { x: number; y: number }[] }[];
 const xOf = (app: App, id: string) => app.layout(id)!.x;
 async function ready(app: App) {
   await snip(app);
@@ -305,7 +312,8 @@ test("二级菜单：点 ⌄ 开并拿起这个工具，再点收起；换一个
   await app.waitFor("snip-menu");
   await app.press("snip-arrow-more");
   await app.waitUntil(() => app.accessibility("snip-menu")?.name === "箭头的样式");
-  for (const id of ["snip-kind-single", "snip-kind-double", "snip-kind-curve", "snip-kind-taper"]) expect(app.shows(id)).toBe(true);
+  for (const id of ["snip-kind-single", "snip-kind-curve", "snip-kind-taper"]) expect(app.shows(id)).toBe(true);
+  expect(app.shows("snip-kind-double")).toBe(false); // 双向箭头去掉了
   expect(app.shows("snip-fill")).toBe(false);
   // 打码：马赛克有格子大小、没有颜色；模糊连格子也没有
   await app.press("snip-mosaic-more");
@@ -363,7 +371,7 @@ test("各工具记各自的样式：形状换实心椭圆、第 7 色、特粗�
   expect(ink(app)).toBe("ellipse+fill");
 });
 
-test("新样式都画得出、都进导出：圆角、直线、双向、弯、渐粗箭头、荧光笔、带底文字、空心与字母编号、模糊", async () => {
+test("新样式都画得出、都进导出：圆角、直线、手写与渐粗箭头、荧光笔、带底文字、空心与字母编号、模糊", async () => {
   const app = await mark();
   await ready(app);
   const pick = async (tool: string, kind: string) => {
@@ -378,34 +386,39 @@ test("新样式都画得出、都进导出：圆角、直线、双向、弯、�
     await sweep(app, { x: 230, y }, { x: 330, y: y + 30 });
     y += 40;
   };
+  // 同一个工具连着换样式会改刚画的那一笔，这里换着工具画
   await pick("shape", "round");
+  await line();
+  await pick("arrow", "curve");
   await line();
   await pick("shape", "line");
   await line();
-  for (const k of ["double", "curve", "taper"]) {
-    await pick("arrow", k);
-    await line();
-  }
+  await pick("arrow", "taper");
+  await line();
   await pick("pen", "marker");
   await line();
   await pick("mosaic", "blur");
   await line();
   await pick("number", "ring");
   await tap(app, 600, 300);
-  await pick("number", "letter");
-  await tap(app, 650, 300);
-  await tap(app, 700, 300);
   await pick("text", "label");
   await tap(app, 600, 400);
   await app.waitFor("snip-typing");
   await app.type("snip-typing", "看这里");
   await app.submit("snip-typing");
   await app.waitUntil(() => !app.shows("snip-typing"));
-  const want = "round line arrow-double arrow-curve arrow-taper marker blur number:1 number:A number:B label:看这里";
+  await pick("number", "letter");
+  await tap(app, 650, 300);
+  await tap(app, 700, 300);
+  const want = "round arrow-curve line arrow-taper marker blur number:1 label:看这里 number:A number:B";
   expect(ink(app)).toBe(want);
   await app.press("snip-copy");
   await app.waitUntil(() => ops(app, "copyPng").length === 1);
-  expect(rendered(app).map((s) => s.kind)).toEqual(["round", "line", "double", "curve", "taper", "marker", "blur", "ring", "letter", "letter", "label"]);
+  const out = rendered(app);
+  expect(out.map((s) => s.kind)).toEqual(["round", "curve", "line", "taper", "marker", "blur", "ring", "label", "letter", "letter"]);
+  // 手写箭头记下的是拖过的整串点，直的只记起止
+  expect(out[1]!.points.length).toBe(3);
+  expect(out[3]!.points.length).toBe(2);
 });
 
 test("键盘拿工具：R A P T N M E 各拿一个，再按放下；打字时字母归输入框", async () => {
@@ -652,3 +665,96 @@ test("颜色不自动换；换颜色、粗细改的是刚画的那一笔与之�
   ]);
 });
 
+
+// ============================================================================
+//  手感：框外点一下把选区拉大、选区上双击复制、截图下方的批注一行、打字框跟着字长、改写好的字、换样式改刚写的字
+// ============================================================================
+test("选区里没拿工具连点两下：复制并收起；拿着工具点两下照常画", async () => {
+  const app = await mark();
+  await ready(app);
+  await app.press("snip-number");
+  await tap(app, 300, 300);
+  await tap(app, 300, 300);
+  expect(ink(app)).toBe("number:1 number:2");
+  expect(ops(app, "copyPng")).toEqual([]);
+  await app.press("snip-number"); // 放下工具
+  await tap(app, 500, 400);
+  await tap(app, 500, 400);
+  await app.waitUntil(() => ops(app, "copyPng").length === 1);
+  await app.waitUntil(() => !app.shows(SURFACE));
+  // 隔得久的两下不算双击
+  await snip2(app);
+  await frame(app, { x: 100, y: 100, w: 200, h: 100 });
+  await tap(app, 150, 150);
+  await app.wait(600);
+  await tap(app, 150, 150);
+  expect(app.shows(SURFACE)).toBe(true);
+});
+
+test("截图下方一行批注：写一句回车，带着画好的图直接记成一条（不再开输入框）；不写字回车照旧复制；Esc 先清掉写的", async () => {
+  const app = await mark();
+  await buyWithBox(app);
+  expect(app.shows("snip-note")).toBe(true);
+  // 批注一行在工具条里、选区下方
+  expect(app.layout("snip-note")!.y).toBeGreaterThan(app.layout("snip-copy")!.y);
+  await app.type("snip-note", "按钮太挤");
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => app.value("snip-note") === "");
+  expect(app.shows(SURFACE)).toBe(true);
+  await app.type("snip-note", "按钮太挤");
+  await app.submit("snip-note");
+  await app.waitUntil(() => saves(app).length > 0);
+  const item = saves(app)[0]!;
+  expect(item.kind).toBe("area");
+  expect(item.say).toBe("按钮太挤");
+  expect(item.area).toEqual(BUY);
+  expect(app.shows("composer")).toBe(false);
+  await app.waitUntil(() => saves(app).at(-1)!.shots.includes("shots/001-crop.png"));
+  expect(rendered(app).map((s) => s.kind)).toEqual(["rect"]);
+  // 再截一次，不写字回车：复制
+  await snip2(app);
+  await frame(app, { x: 100, y: 100, w: 200, h: 100 });
+  await app.submit("snip-note");
+  await app.waitUntil(() => ops(app, "copyPng").length === 1);
+});
+
+test("截图上打字：框跟着字变宽、⇧回车换行变高；拿着文字工具点写好的字就接着改，Esc 原样留着；换成带底，刚写的那段跟着换", async () => {
+  const app = await mark();
+  await ready(app);
+  await app.press("snip-text");
+  await tap(app, 250, 300);
+  await app.waitFor("snip-typing");
+  const narrow = app.layout("snip-typing")!;
+  await app.type("snip-typing", "这一行字写得很长很长很长很长很长很长");
+  await app.waitUntil(() => app.layout("snip-typing")!.width > narrow.width);
+  const wide = app.layout("snip-typing")!;
+  await app.keyboard.press("shift+enter");
+  await app.type("snip-typing", "第二行");
+  await app.waitUntil(() => app.layout("snip-typing")!.height > wide.height);
+  await app.submit("snip-typing");
+  await app.waitUntil(() => !app.shows("snip-typing"));
+  expect(ink(app)).toBe("text:这一行字写得很长很长很长很长很长很长\n第二行");
+  // 点写好的字：输入框带着原来的字出来，Esc 不动它
+  await tap(app, 260, 305);
+  await app.waitFor("snip-typing");
+  expect(app.value("snip-typing")).toBe("这一行字写得很长很长很长很长很长很长\n第二行");
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("snip-typing"));
+  expect(ink(app)).toBe("text:这一行字写得很长很长很长很长很长很长\n第二行");
+  // 再点它改掉，原地换（不多一段）
+  await tap(app, 260, 305);
+  await app.waitFor("snip-typing");
+  await app.clear("snip-typing");
+  await app.type("snip-typing", "改短了");
+  await app.submit("snip-typing");
+  await app.waitUntil(() => !app.shows("snip-typing"));
+  expect(ink(app)).toBe("text:改短了");
+  // 写完不满意：换成带底，刚写的这段跟着换（一步撤销）
+  await app.press("snip-text-more");
+  await app.waitFor("snip-menu");
+  await app.press("snip-kind-label");
+  await app.keyboard.press("escape");
+  expect(ink(app)).toBe("label:改短了");
+  await app.keyboard.press("mod+z");
+  expect(ink(app)).toBe("text:改短了");
+});

@@ -3,23 +3,25 @@
  *           dock 的屏幕列表，geometry 的 screenAt / contains / clamp，design 的 INK，system 的 os()（指针、授权、截图目录）与 osAsync()（截屏、悬停读屏、写图、复制、另存为），
  *           ui 的 notify，NSH signal。
  * [OUTPUT]: 提供截图的状态与动作：session（这次截图：哪块屏、截下的 Snap、暂存目录）、snipping、sel（选区）、hoverRect（还没选时悬停吸附的窗口或控件）、
- *           shapes / drawing / typing（标注、正在画的一笔、正在打的字）、tool（手里的工具或橡皮擦，Pick）、styles / DEFAULT_STYLES / styleOf / setStyle（每个工具各记各的样式、颜色、粗细与实心；换颜色、粗细、实心时刚画的那一笔若是这个工具画的也跟着换）、
+ *           shapes / drawing / typing（标注、正在画的一笔、正在打的字；edit 时是在改写好的第几段）、note（截图下方那一行批注）、tool（手里的工具或橡皮擦，Pick）、styles / DEFAULT_STYLES / styleOf / setStyle（每个工具各记各的样式、颜色、粗细与实心；换颜色、粗细、实心时刚画的那一笔若是这个工具画的也跟着换）、
  *           recent（最近用过的颜色）、menu / toggleMenu（开着二级菜单的工具）、busy（正在导出）、keyTick（要回键盘）、
- *           startSnip（pin 时为截图并钉住）/ closeSnip、snipHover / snipDown / snipDrag / snipUp（指针）、nudge（方向键挪选区，⇧ 十倍）、undoInk / redoInk、canUndo / canRedo、
+ *           startSnip（pin 时为截图并钉住）/ closeSnip、snipHover / snipDown / snipDrag / snipUp（指针：选区外按下往那边拉大，选区里没拿工具连点两下复制）、nudge（方向键挪选区，⇧ 十倍）、undoInk / redoInk、canUndo / canRedo、
  *           commitText、pickTool、pinNow（右键或中键直接钉：没选时钉悬停吸附的那块）、finish（复制 / 存进当前组 / 另存为 / 钉在屏上 / 批注：带画的图成为当前组里的一条区域批注，单击选的控件照原样记位置与标识，框的问选区正中，接着开输入框）、snipEscape、pixelSize（选区的像素尺寸），
- *           以及纯函数 handlesOf / handleAt / resizeBy / snapRect / clipTo（选区的把手、拖把手改大小、吸附到哪一级、夹进屏幕）。
+ *           以及纯函数 handlesOf / handleAt / growHandle / resizeBy / snapRect / clipTo（选区的把手、选区外按下抓哪条边或角、拖把手改大小、吸附到哪一级、夹进屏幕）。
  * [POS]: 截图（类似 PixPin）的状态机，不画界面（Snipping.tsx 画）。截下指针所在的那块屏，盖一层可选的冻结画面：
- *        悬停吸附窗口或控件，单击选它、拖动框一块；选好后可拖动、拖把手改大小、方向键微调；选中工具在选区里画（矢量，导出时才成像素），
- *        每个工具记着自己上次的样式（这次运行里一直记着），颜色不自动换；换颜色、粗细、实心改的是刚画的那一笔与之后的笔；橡皮擦点中哪一笔删哪一笔、拖过去删一串；撤销重做按整张标注记，画、擦都是一步；
- *        复制（⌘C 或回车）、存进当前组（成为一条 kind image 的批注）、另存为、钉在屏上；截图并钉住时选好就钉。Esc 先收二级菜单，再放弃打的字，最后放弃截图。
+ *        悬停吸附窗口或控件，单击选它、拖动框一块；选好后可拖动、拖把手改大小、在选区外按下或拖（往那边拉大，画过的留着）、方向键微调；选中工具在选区里画（矢量，导出时才成像素），
+ *        每个工具记着自己上次的样式（这次运行里一直记着），颜色不自动换；换样式、颜色、粗细、实心改的是刚画的那一笔与之后的笔（文字写完改带底也跟着换）；拿着文字工具点写好的字接着改；
+ *        橡皮擦点中哪一笔删哪一笔、拖过去删一串；撤销重做按整张标注记，画、擦都是一步；
+ *        复制（⌘C、回车或选区里双击）、存进当前组（成为一条 kind image 的批注）、另存为、钉在屏上、批注（下方那一行写了字就带着直接记下）；截图并钉住时选好就钉。
+ *        Esc 先收二级菜单，再放弃打的字，再清掉批注一行，最后放弃截图。
  *        标注与选区都是全局 pt。截图前先退出拾取；截下的画面不含 Mark 自己（把手、钉住的图）。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 import { computed, signal, Storage } from "nsh";
-import { INK } from "./design";
+import { INK, M } from "./design";
 import { screens } from "./dock";
 import { clamp, contains, screenAt, type Screen } from "./geometry";
-import { hexOf, hitShape, hsvOf, KINDS, parseHex, renderPng, shapeBox, type Hsv, type Shape, type Style, type Tool } from "./ink";
+import { hexOf, hitShape, hsvOf, KINDS, parseHex, renderPng, shapeBox, tracesPath, type Hsv, type Shape, type Style, type Tool } from "./ink";
 import type { Point, Rect, Snap, Target } from "./os";
 import { annotateShot, picking, stop } from "./pick";
 import { addPin, pinPath } from "./pin";
@@ -43,7 +45,11 @@ const future = signal<Shape[][]>([]);
 export const canUndo = () => past().length > 0;
 export const canRedo = () => future().length > 0;
 export const drawing = signal<Shape | null>(null);
-export const typing = signal<{ at: Point; text: string } | null>(null);
+// edit：改的是已经写好的第几段字（拿着文字工具点它）；那一段在屏上先藏起来，收下时原地换掉
+export type Typing = { at: Point; text: string; edit?: number };
+export const typing = signal<Typing | null>(null);
+// 截图下方那一行批注：写了字，「批注」与回车就直接记成一条（带这句话）；没写字回车照旧复制
+export const note = signal("");
 // 手里拿的：六个画画的工具之一，或橡皮擦（点中哪一笔删哪一笔）
 export type Pick = Tool | "eraser";
 export const tool = signal<Pick | null>(null);
@@ -57,16 +63,20 @@ export const DEFAULT_STYLES: Record<Tool, Style> = {
   mosaic: { kind: "mosaic", color: INK.colors[0]!, size: 1, fill: false },
 };
 export const styles = signal<Record<Tool, Style>>(DEFAULT_STYLES);
-// ---- 换样式改刚画的那一笔：最后一笔是这个工具画的，换颜色、粗细或实心时它一起换（一步撤销），之后的笔也用新样式 ----
+// ---- 换样式改刚画的那一笔：最后一笔是这个工具画的，换样式（文字改带底、矩形改椭圆…）、颜色、粗细或实心时它一起换（一步撤销），之后的笔也用新样式 ----
 // 一般是对刚画的不满意才去换。取色器拖动时同一次拖动只记一步
-const RESTYLE = ["color", "size", "fill"] as const;
+const RESTYLE = ["kind", "color", "size", "fill"] as const;
 let restyling = false;
 function restyleLast(t: Tool, patch: Partial<Style>, live = false) {
   const list = shapes();
   const last = list[list.length - 1];
   const keep = Object.fromEntries(RESTYLE.filter((k) => patch[k] !== undefined).map((k) => [k, patch[k]])) as Partial<Style>;
   if (!last || last.tool !== t || !Object.keys(keep).length) return;
-  const next = [...list.slice(0, -1), { ...last, ...keep }];
+  const was = { ...last, ...keep };
+  // 编号在数字与字母间换：接着那一类往下数
+  const letter = was.kind === "letter";
+  if (t === "number" && letter !== (last.kind === "letter")) was.n = nextNumber(letter, list.slice(0, -1));
+  const next = [...list.slice(0, -1), was];
   if (live && restyling) shapes.set(next);
   else change(next);
   restyling = live;
@@ -107,7 +117,7 @@ export const keyTick = signal(0);
 // ---- 纯几何 ----
 export type Handle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
 const MIN = { w: 24, h: 16 }; // 吸附时太小的元素（一个字、一根线）不算，往外一级
-const CLICK = 4; // 按下后挪不到它算单击
+const CLICK = 4; // 按下后挪不到它算单击；双击的两下也要离得这么近（两倍）
 
 export function handlesOf(r: Rect): { h: Handle; p: Point }[] {
   const [x0, x1, x2] = [r.x, r.x + r.w / 2, r.x + r.w];
@@ -135,6 +145,12 @@ export function resizeBy(r: Rect, h: Handle, dx: number, dy: number): Rect {
   if (h.includes("n")) y0 += dy;
   if (h.includes("s")) y1 += dy;
   return { x: Math.min(x0, x1), y: Math.min(y0, y1), w: Math.abs(x1 - x0), h: Math.abs(y1 - y0) };
+}
+// 选区外按下：抓住朝指针那一侧的边或角（左上方就是左上角），选区往那边长到指针；在选区里为 null
+export function growHandle(r: Rect, p: Point): Handle | null {
+  const v = p.y < r.y ? "n" : p.y > r.y + r.h ? "s" : "";
+  const h = p.x < r.x ? "w" : p.x > r.x + r.w ? "e" : "";
+  return ((v + h) as Handle) || null;
 }
 // r 与 frame 相交的部分；不相交为 null
 export function clipTo(r: Rect, frame: Rect): Rect | null {
@@ -166,6 +182,8 @@ function reset() {
   future.set([]);
   drawing.set(null);
   typing.set(null);
+  note.set("");
+  lastClick = null;
   tool.set(null);
   closeMenu();
   busy.set(false);
@@ -256,8 +274,8 @@ function change(next: Shape[], before = shapes()) {
 }
 const push = (s: Shape) => change([...shapes(), s]);
 // 编号接着同一类往下数（数字与字母各数各的）；擦掉中间的不回填
-function nextNumber(letter: boolean) {
-  const same = shapes().filter((s) => s.tool === "number" && (s.kind === "letter") === letter);
+function nextNumber(letter: boolean, list = shapes()) {
+  const same = list.filter((s) => s.tool === "number" && (s.kind === "letter") === letter);
   return Math.max(0, ...same.map((s) => s.n ?? 0)) + 1;
 }
 // 擦掉 p 下面最上面的那一笔
@@ -272,31 +290,52 @@ const inScreen = (p: Point): Point => ({ x: clamp(p.x, frame().x, frame().x + fr
 
 export function snipDown(p: Point) {
   if (!session() || busy()) return;
-  closeMenu(); // 点到画面上：二级菜单收起，这一下照常画
+  const menuWas = !!menu();
+  closeMenu(); // 点到画面上：二级菜单收起，这一下在选区里照常画，在选区外只是收菜单
   if (typing()) return commitText(); // 点别处：先收下打的字
   moved = false;
   const r = sel();
   if (!r) return void (drag = { kind: "new", from: inScreen(p) });
   const h = handleAt(r, p);
   if (h) return void (drag = { kind: "resize", handle: h, from: p, orig: r });
+  // 选区外按下：选区往那边长到这一点（按下就到），拖着接着改；画过的标注留着
+  const out = growHandle(r, p);
+  if (out) {
+    if (menuWas) return;
+    const q = inScreen(p);
+    const grown = { x: Math.min(r.x, q.x), y: Math.min(r.y, q.y), w: 0, h: 0 };
+    grown.w = Math.max(r.x + r.w, q.x) - grown.x;
+    grown.h = Math.max(r.y + r.h, q.y) - grown.y;
+    sel.set(grown);
+    chosen = null;
+    drag = { kind: "resize", handle: out, from: q, orig: grown };
+    return;
+  }
   const t = tool();
-  if (t === "eraser" && contains(r, p)) {
+  if (t === "eraser") {
     const before = shapes();
     drag = { kind: "erase", from: p, before };
     eraseAt(p);
     return;
   }
-  if (t && t !== "eraser" && contains(r, p)) {
+  if (t) {
     const st = styles()[t];
-    if (t === "text") return typing.set({ at: p, text: "" });
+    if (t === "text") return editText(p);
     if (t === "number") return push({ ...st, tool: t, points: [p], n: nextNumber(st.kind === "letter") });
     drag = { kind: "draw", from: p };
     drawing.set({ ...st, tool: t, points: [p] });
     return;
   }
-  if (contains(r, p)) return void (drag = { kind: "move", from: p, orig: r });
-  // 选区外、还没画东西：重新框
-  if (!shapes().length) drag = { kind: "new", from: inScreen(p) };
+  drag = { kind: "move", from: p, orig: r };
+}
+// 拿着文字工具点下：点在写好的一段字上就接着改它（字号、颜色跟着它），否则在这里新写一段
+function editText(p: Point) {
+  const list = shapes();
+  const i = hitShape(list, p);
+  const old = i >= 0 && list[i]!.tool === "text" ? list[i]! : null;
+  if (!old) return typing.set({ at: p, text: "" });
+  styles.set({ ...styles(), text: { kind: old.kind, color: old.color, size: old.size, fill: old.fill } });
+  typing.set({ at: old.points[0]!, text: old.text ?? "", edit: i });
 }
 export function snipDrag(p: Point) {
   const d = drag;
@@ -326,7 +365,7 @@ export function snipDrag(p: Point) {
       const now = drawing();
       if (!now) break;
       const q = inScreen(p);
-      if (now.tool === "pen") {
+      if (tracesPath(now)) {
         const last = now.points[now.points.length - 1]!;
         if (Math.hypot(q.x - last.x, q.y - last.y) >= 1.5) drawing.set({ ...now, points: [...now.points, q] });
       } else drawing.set({ ...now, points: [now.points[0]!, q] });
@@ -362,8 +401,11 @@ export function snipUp(p: Point) {
     hoverRect.set(null);
     if (!sel()) snipHover(p);
     else if (session()!.pin && session()!.snap) void finish("pin");
+    else if (!moved) clickAt(p);
     return;
   }
+  // 选区里（没拿工具）连点两下：复制并收起，与回车一样
+  if (d.kind === "move" && !moved && clickAt(p)) return void finish("copy");
   if (d.kind === "erase") {
     if (shapes() !== d.before) change(shapes(), d.before);
     return;
@@ -376,6 +418,14 @@ export function snipUp(p: Point) {
     const line = s.tool === "pen" || s.tool === "arrow" || s.kind === "line";
     if (moved && (line ? Math.hypot(b.w, b.h) >= 3 : b.w >= 3 && b.h >= 3)) push(s);
   }
+}
+// 记一下单击；这一下与上一下够快、够近就是双击（返回 true）
+let lastClick: { at: Point; t: number } | null = null;
+function clickAt(p: Point): boolean {
+  const now = Date.now();
+  const twice = !!lastClick && now - lastClick.t <= M.double && Math.hypot(p.x - lastClick.at.x, p.y - lastClick.at.y) <= 2 * CLICK;
+  lastClick = twice ? null : { at: p, t: now };
+  return twice;
 }
 // 方向键：挪选区 1pt，⇧ 10pt；不出这块屏
 export function nudge(dx: number, dy: number) {
@@ -449,7 +499,14 @@ export function commitText() {
   const t = typing();
   if (!t) return;
   typing.set(null);
-  if (t.text.trim()) push({ ...styles().text, tool: "text", points: [t.at], text: t.text });
+  const made: Shape = { ...styles().text, tool: "text", points: [t.at], text: t.text };
+  if (t.edit === undefined) return void (t.text.trim() && push(made));
+  // 改的是写好的一段：原地换掉（删空就是擦掉），没改就不记一步
+  const list = shapes();
+  const old = list[t.edit];
+  if (!old) return;
+  if (!t.text.trim()) return change(list.filter((_, k) => k !== t.edit));
+  if (JSON.stringify(old) !== JSON.stringify(made)) change(list.map((s, k) => (k === t.edit ? made : s)));
 }
 export function undoInk() {
   if (typing()) return typing.set(null);
@@ -467,18 +524,19 @@ export function redoInk() {
   future.set(ahead.slice(0, -1));
 }
 
-// Esc：先收起二级菜单，再放弃正在打的字，最后放弃这次截图
+// Esc：先收起二级菜单，再放弃正在打的字（改写好的那段时原样留着），再清掉批注里写的，最后放弃这次截图
 export function snipEscape(): boolean {
   if (!session()) return false;
   if (picker()) closePicker();
   else if (menu()) menu.set(null);
   else if (typing()) typing.set(null);
+  else if (note()) note.set("");
   else closeSnip();
   return true;
 }
 
 // ---- 收尾：画成原分辨率的 PNG，复制、存进当前组、另存为或钉在屏上 ----
-// mark：批注这张图，成为当前组里的一条区域批注，接着开输入框
+// mark：批注这张图，成为当前组里的一条区域批注；下方那一行写了字就带着它直接记下，没写才开输入框
 export type Finish = "copy" | "save" | "saveAs" | "pin" | "mark";
 const same = (a: Rect, b: Rect) => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
 // 这块是谁：单击选的窗口或控件照原样；框的、挪过的问选区正中
@@ -503,14 +561,15 @@ export async function finish(kind: Finish) {
   try {
     const bytes = await renderPng(s.snap, r, shapes());
     if (kind === "mark") {
+      const said = note().trim();
       const target = await targetOf(r);
       const picture = await osAsync().writePng(bytes, s.snap.image.replace(/\.png$/, "-mark.png"));
       closeSnip();
       if (!target) {
-        const made = await saveImageItem(bytes);
+        const made = await saveImageItem(bytes, said);
         return void (made && notify(`读不到这块的位置，存成了「${made.project.name}」第 ${made.item.n} 条图片`));
       }
-      return annotateShot({ kind: "area", rect: r, area: r, target, png: bytes, picture: picture.path });
+      return annotateShot({ kind: "area", rect: r, area: r, target, png: bytes, picture: picture.path }, said);
     }
     if (kind === "saveAs") {
       const path = await osAsync().saveAs(`截图 ${stamp()}.png`);

@@ -313,9 +313,9 @@ async function preview() {
   });
   if (folder) mock.nextFolder(folder);
   if (saveTo) mock.nextSave(saveTo);
-  // 导出的替身：把收到的标注（工具、样式、颜色、粗细、实心）记进 Storage "mock.render"，测试据此核对导出带上了什么
+  // 导出的替身：把收到的标注（工具、样式、颜色、粗细、实心、点）记进 Storage "mock.render"，测试据此核对导出带上了什么
   useRenderer(async (snap, sel, shapes) => {
-    await Storage.setItem("mock.render", JSON.stringify(shapes.map(({ tool, kind, color, size, fill, text, n }) => ({ tool, kind, color, size, fill, text, n }))));
+    await Storage.setItem("mock.render", JSON.stringify(shapes.map(({ tool, kind, color, size, fill, text, n, points }) => ({ tool, kind, color, size, fill, text, n, points }))));
     return fakePng(Math.round(sel.w * snap.scale), Math.round(sel.h * snap.scale));
   });
   if (many) fill(mock, Number(many));

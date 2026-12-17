@@ -5,19 +5,21 @@
  * [OUTPUT]: 提供 SnipWindow（截图层：盖住指针所在那块屏的一扇窗）、SnipLayer（单屏内容，预览直接铺用）、BAR（工具条的大小）、barAt（工具条放哪）。
  * [POS]: 截图的界面。画冻结的那一屏、选区外压暗、选区边框与八个把手、像素尺寸、标注（与导出同一个 drawShapes）、文字输入、工具条、二级菜单与按钮提示；
  *        工具条分三区（画：六个工具各带 ⌄ | 改：橡皮擦、撤销、重做 | 出：放弃、钉住、另存为、存进当前组、批注、复制；批注与复制是淡朱红底，一眼看得见），按钮位置在这里算好（layout），提示与菜单按它对齐；
+ *        工具条下方一行批注（NoteRow，与拾取输入框同一套墨线光标）：写一句回车记成一条，不写回车复制；不自己拿焦点（工具键不带修饰键），点回画面放掉焦点；
+ *        文字输入框跟着字变宽、⇧回车换行变高，宽到屏边才折行；改写好的那段字时它在画布上先藏起来；选区外的光标是往那边拉大的箭头；
  *        样式、颜色与粗细在各工具的二级菜单里（Mark 自绘，从工具条那一侧浮出），条上只在拿着的工具右下角露当前颜色；
  *        判断都交给 snip.ts。还没选时悬停吸附的窗口或控件描一圈并露出尺寸（换目标时框、压暗与尺寸签按 spring-hover 滑过去），底部一句怎么用。
  *        截图层与拾取层一样是不激活应用的面板：focus 后请系统层把它定为键盘窗口（打字、Esc、⌘C），前台仍是原应用。
  *        冻结的画面还在路上时（系统层写原图要一会儿）底下是活的屏幕，压暗照样盖着，看起来一样。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
-import { Canvas, computed, createMotion, effect, Image, signal, Text, untracked, View, type JSX, type Motion } from "nsh";
+import { Canvas, computed, createMotion, effect, Image, signal, Text, untracked, View, type InputRef, type JSX, type Motion } from "nsh";
 import { Input } from "nsh/base";
 import { Window } from "nsh/desktop";
-import { C, enter, F, glide, Icon, INK, M, paper, R, Separator, SP, springy, STATE, T, Tip, ToolButton, Z, type Glyph } from "./design";
+import { C, enter, F, glide, Icon, INK, inkCaret, M, paper, R, Separator, SP, springy, STATE, T, Tip, ToolButton, Z, type Glyph } from "./design";
 import { clamp, toLocal, type Screen } from "./geometry";
 import { ColorPicker, PICKER_H } from "./ColorPicker";
-import { badgeText, drawShapes, hexOf, KINDS, type Kind, type Shape, type Size, type Tool } from "./ink";
+import { badgeText, drawShapes, hexOf, KINDS, textExtent, type Kind, type Shape, type Size, type Tool } from "./ink";
 import { keyLabel } from "./prefs";
 import type { Point, Rect } from "./os";
 import {
@@ -29,11 +31,13 @@ import {
   dragging,
   drawing,
   finish,
+  growHandle,
   handleAt,
   handlesOf,
   hoverRect,
   keyTick,
   menu,
+  note,
   picker,
   pickTool,
   pinNow,
@@ -79,8 +83,7 @@ const KIND: Record<Kind, { label: string; glyph: Glyph }> = {
   ellipse: { label: "椭圆", glyph: "circle" },
   line: { label: "直线", glyph: "slash" },
   single: { label: "箭头", glyph: "arrow" },
-  double: { label: "双向箭头", glyph: "arrow" },
-  curve: { label: "弯箭头", glyph: "arrow" },
+  curve: { label: "手写箭头 · 跟着手走", glyph: "arrow" },
   taper: { label: "渐粗箭头", glyph: "arrow" },
   pen: { label: "画笔", glyph: "penLine" },
   marker: { label: "荧光笔", glyph: "marker" },
@@ -95,6 +98,8 @@ const KIND: Record<Kind, { label: string; glyph: Glyph }> = {
 const BUTTON = 28; // 面板里的方钮（ToolButton 默认大小）
 const MORE = 14; // 工具旁的 ⌄
 const SEP = { h: 18, gap: SP.s8 }; // 分区的发丝线：高、两边留白
+const ROW = BUTTON + 2 * SP.s4; // 工具那一行的高
+const NOTE = { h: 30, line: 20 }; // 下方批注那一行：框高、字的行高
 type Slot = { id: string; x: number; w: number };
 // 按钮从左到右的位置（相对工具条内沿）
 function layout(): { slots: Slot[]; w: number } {
@@ -118,7 +123,7 @@ function layout(): { slots: Slot[]; w: number } {
 }
 const LAYOUT = layout();
 const slotOf = (id: string) => LAYOUT.slots.find((k) => k.id === id)!;
-export const BAR = { w: LAYOUT.w + 2, h: BUTTON + 2 * SP.s4 + 2 };
+export const BAR = { w: LAYOUT.w + 2, h: ROW + NOTE.h + SP.s4 + 2 };
 const GAP = SP.s8; // 工具条、尺寸签与选区之间
 const CHIP = { h: 22 };
 
@@ -308,14 +313,14 @@ const OUT: { id: string; glyph: Glyph; label: string; keys?: () => string | unde
   { id: "pin", glyph: "pin", label: "钉在屏上", run: () => void finish("pin") },
   { id: "saveAs", glyph: "download", label: "另存为…", keys: () => "⇧⌘S", run: () => void finish("saveAs") },
   { id: "save", glyph: "folderInput", label: "存进当前组（只存图）", keys: () => "⌘S", run: () => void finish("save") },
-  { id: "mark", glyph: "pen", label: "批注 · 记成一条，接着写一句", keys: () => keysOf("snipMark"), run: () => void finish("mark"), on: true },
+  { id: "mark", glyph: "pen", label: "批注 · 记成一条（下面写了字就带上它）", keys: () => keysOf("snipMark"), run: () => void finish("mark"), on: true },
   { id: "copy", glyph: "copy", label: "复制", keys: () => "回车 或 ⌘C", run: () => void finish("copy"), on: true, strong: true },
 ];
 
 function Toolbar(p: { at: Point }) {
   const abs = (id: string) => ({ position: "absolute" as const, left: slotOf(id).x, top: SP.s4 });
   const sep = (id: string) => (
-    <View style={{ position: "absolute", left: slotOf(id).x, top: (BAR.h - 2 - SEP.h) / 2 }}>
+    <View style={{ position: "absolute", left: slotOf(id).x, top: (ROW - SEP.h) / 2 }}>
       <Separator vertical length={SEP.h} />
     </View>
   );
@@ -364,6 +369,49 @@ function Toolbar(p: { at: Point }) {
           />
         </View>
       ))}
+      <NoteRow />
+    </View>
+  );
+}
+
+// 工具条下方的一行批注（与拾取时的输入框同一套打字手感）：写一句回车，就带着画好的图记成一条；不写回车照旧复制。
+// 不自己拿焦点：工具键（R、A…）不带修饰键，焦点在这里时会打成字；点回画面就把焦点放掉
+let noteInput: InputRef | undefined;
+function NoteRow() {
+  const caret = inkCaret(C.mark);
+  return (
+    <View
+      style={{
+        position: "absolute",
+        left: SP.s4,
+        right: SP.s4,
+        top: ROW,
+        height: NOTE.h,
+        flexDirection: "row",
+        alignItems: "center",
+        borderRadius: R.input - 2,
+        borderWidth: 1,
+        borderColor: note().trim() ? C.mark : C.lineStrong,
+        backgroundColor: C.paper,
+        paddingHorizontal: SP.s8,
+      }}
+    >
+      <View style={{ flex: 1, position: "relative", height: NOTE.line }}>
+        <Input
+          ref={(r) => (noteInput = r)}
+          testID="snip-note"
+          caret={false}
+          onCaretMove={(e) => caret.move(e.bounds)}
+          onFocus={caret.focus}
+          onBlur={caret.blur}
+          value={note()}
+          placeholder="写一句，回车记成批注 · 不写字回车、双击选区就是复制"
+          onChange={(e) => note.set(e.value)}
+          onSubmit={() => void finish(note().trim() ? "mark" : "copy")}
+          style={{ width: "100%", height: NOTE.line, lineHeight: NOTE.line, fontFamily: F.ui, fontSize: T.base, color: C.ink, placeholderColor: C.faint, borderWidth: 0 }}
+        />
+        {caret.view}
+      </View>
     </View>
   );
 }
@@ -421,6 +469,8 @@ function Option(p: { id: string; label: string; on: boolean; onPress: () => void
 const SAMPLE = 20;
 function sample(t: Tool, kind: Kind, color: string): Shape[] {
   const base = { tool: t, kind, color, size: 0 as Size, fill: false };
+  // 手写箭头的小样就是一笔弯的
+  if (t === "arrow" && kind === "curve") return [{ ...base, points: [{ x: 3, y: 17 }, { x: 5, y: 10 }, { x: 10, y: 5 }, { x: 17, y: 4 }] }];
   if (t === "arrow") return [{ ...base, points: [{ x: 3, y: 17 }, { x: 17, y: 3 }] }];
   if (t === "number") return [{ ...base, points: [{ x: SAMPLE / 2, y: SAMPLE / 2 }], n: 1 }];
   return [{ ...base, points: [{ x: 3, y: 2 }], text: "文" }];
@@ -573,21 +623,32 @@ function BarTip(p: { bar: Point; r: Rect; visible: Rect; text: TipText }) {
   );
 }
 
-// 打字：落在点下处，字号、颜色与带不带底跟着文字工具；回车收下，点别处也收下，Esc 放弃这段字
-function TextBox(p: { at: Point }) {
+// 打字：落在点下处，字号、颜色与带不带底跟着文字工具；框跟着字变宽、换行变高（不用滚着看前面），宽到屏边才折行。
+// 回车收下，⇧回车换行，点别处也收下，Esc 放弃这段字
+const TYPE_MIN = 160;
+function TextBox(p: { at: Point; maxW: number }) {
   const st = () => styles().text;
   const label = () => st().kind === "label";
+  const px = () => INK.text[st().size]!;
+  const size = () => textExtent(typing()?.text ?? "", st().size);
+  const w = () => Math.max(Math.min(TYPE_MIN, p.maxW), Math.min(p.maxW, size().w + 2 * px()));
+  const grown = signal(0); // 折行后真实的高（宽到屏边时）
   return (
     <View style={{ position: "absolute", left: p.at.x - SP.s4, top: p.at.y - SP.s4, borderWidth: 1, borderColor: C.mark, borderStyle: "dashed", padding: SP.s2 }}>
       <Input
         testID="snip-typing"
         autoFocus
+        multiline
+        submitBehavior="submit"
         value={typing()?.text ?? ""}
         placeholder="写点什么，回车收下"
         onChange={(e) => typing.set({ ...typing()!, text: e.value })}
+        onContentSizeChange={(e) => grown.set(e.size.height)}
         onSubmit={commitText}
         style={{
-          minWidth: 160,
+          width: w(),
+          height: Math.max(size().h, grown(), px() * 1.25),
+          lineHeight: px() * 1.25,
           fontFamily: F.ui,
           fontSize: INK.text[st().size],
           fontWeight: T.semibold,
@@ -611,10 +672,9 @@ export function SnipLayer(p: { screen: Screen }) {
     const r = sel(),
       q = at();
     if (!r || !q) return "crosshair";
-    const h = handleAt(r, q);
+    const h = handleAt(r, q) ?? growHandle(r, q); // 选区外：按下就往那边拉大
     if (h) return CURSOR[h];
-    const inside = q.x >= r.x && q.y >= r.y && q.x < r.x + r.w && q.y < r.y + r.h;
-    return inside ? (tool() ? (tool() === "text" ? "text" : tool() === "eraser" ? "pointer" : "crosshair") : "move") : shapes().length ? "default" : "crosshair";
+    return tool() ? (tool() === "text" ? "text" : tool() === "eraser" ? "pointer" : "crosshair") : "move";
   };
   // 悬停吸附的框（本屏坐标）：只在目标真的变了时推一次弹簧；这棵子树只在出现与消失时重建，换目标只滑过去
   const hovered: Hovered = { box: createMotion(), chip: createMotion(), shown: null };
@@ -660,7 +720,10 @@ export function SnipLayer(p: { screen: Screen }) {
         accessibilityLabel={summary()}
         style={{ position: "absolute", left: 0, top: 0, width: s.frame.w, height: s.frame.h, pointerEvents: "none" }}
         draw={(cx) => {
-          const all = drawing() ? [...shapes(), drawing()!] : shapes();
+          // 正在改的那段字先藏起来（输入框盖在原处）
+          const editing = typing()?.edit;
+          const kept = editing === undefined ? shapes() : shapes().filter((_, k) => k !== editing);
+          const all = drawing() ? [...kept, drawing()!] : kept;
           const r = sel();
           if (r && all.length) drawShapes(cx, all, { x: s.frame.x, y: s.frame.y }, session()?.snap ?? undefined, r);
         }}
@@ -673,7 +736,10 @@ export function SnipLayer(p: { screen: Screen }) {
           at.set(g);
           snipHover(g);
         }}
-        onTouchStart={(e) => snipDown(global({ x: e.pageX, y: e.pageY }))}
+        onTouchStart={(e) => {
+          noteInput?.blur();
+          snipDown(global({ x: e.pageX, y: e.pageY }));
+        }}
         onTouchMove={(e) => snipDrag(global({ x: e.pageX, y: e.pageY }))}
         onTouchEnd={(e) => snipUp(global({ x: e.pageX, y: e.pageY }))}
         onTouchCancel={(e) => snipUp(global({ x: e.pageX, y: e.pageY }))}
@@ -684,7 +750,7 @@ export function SnipLayer(p: { screen: Screen }) {
         <HoverGlide g={hovered} w={s.frame.w} h={s.frame.h} label={lit() ? `吸附 ${lit()!.x},${lit()!.y} ${lit()!.w}×${lit()!.h}` : ""} size={pixelSize()} />
       ) : null}
       {sel() ? <Chip id="snip-size" text={pixelSize()} at={chipAt(local(sel()!), local(s.visible))} /> : null}
-      {typingAt() ? <TextBox at={local({ ...typingAt()!, w: 0, h: 0 })} /> : null}
+      {typingAt() ? <TextBox at={local({ ...typingAt()!, w: 0, h: 0 })} maxW={local(s.visible).x + local(s.visible).w - local({ ...typingAt()!, w: 0, h: 0 }).x - GAP} /> : null}
       {sel() && !dragging() ? <Toolbar at={barAt(local(sel()!), local(s.visible))} /> : null}
       {sel() && !dragging() && menu() ? (picking(), popMenu(menu()!)) : null}
       {sel() && !dragging() && !menu() && tipOn() ? (
