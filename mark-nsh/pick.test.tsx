@@ -87,6 +87,55 @@ test("悬停取最深元素，↑↓ 沿链变粗变细，小签上露层级后�
   expect(box(app, "composer")).toMatchObject({ x: 800, y: 610 });
 });
 
+test("Windows 悬停使用完整矩形，切换粒度时四边与控件对齐", async () => {
+  const app = await open("./Preview.tsx", { platform: "windows", storage: { "preview.seed": "none" } });
+  await app.waitFor("handle");
+  await app.press("pick");
+  await app.hover(SURFACE);
+  await app.waitFor("text:按钮 · 立即购买");
+  expect(box(app, "live-frame")).toMatchObject({ x: 900, y: 524, width: 120, height: 32 });
+  await app.keyboard.press("up");
+  await app.waitFor("text:分组 · 定价卡片");
+  expect(box(app, "live-frame")).toMatchObject({ x: 800, y: 430, width: 320, height: 170 });
+  await app.keyboard.press("up");
+  await app.waitFor("text:滚动区 · 画布");
+  expect(box(app, "live-frame")).toMatchObject({ x: 640, y: 252, width: 860, height: 588 });
+  await app.keyboard.press("down");
+  await app.waitFor("text:分组 · 定价卡片");
+  await app.keyboard.press("down");
+  await app.waitFor("text:按钮 · 立即购买");
+  expect(box(app, "live-frame")).toMatchObject({ x: 900, y: 524, width: 120, height: 32 });
+});
+
+test("Windows 选到分组再移到同组其他控件，不锁在分组", async () => {
+  const app = await open("./Preview.tsx", { platform: "windows", storage: { "preview.seed": "none" } });
+  await app.waitFor("handle");
+  await app.press("pick");
+  await app.hover(SURFACE);
+  await app.waitFor("text:按钮 · 立即购买");
+  await app.keyboard.press("up");
+  await app.waitFor("text:分组 · 定价卡片");
+  await tap(app, 900, 458);
+  await app.waitFor("composer");
+  expect(app.texts()).toContain("文字 · 专业版");
+});
+
+test("Windows 单击大容器时输入框留在手边，选中的元素不变", async () => {
+  const app = await open("./Preview.tsx", { platform: "windows", storage: { "preview.seed": "none" } });
+  await app.waitFor("handle");
+  await app.press("pick");
+  await tap(app, 1250, 370);
+  await app.waitFor("composer");
+  expect(app.texts()).toContain("滚动区 · 画布");
+  expect(box(app, "composer")).toMatchObject({ x: 1250, y: 416 });
+  await app.keyboard.press("escape");
+  await app.press("pick");
+  await tap(app, 960, 540);
+  await app.waitFor("composer");
+  expect(app.texts()).toContain("按钮 · 立即购买");
+  expect(box(app, "composer")).toMatchObject({ x: 960, y: 566 });
+});
+
 test("「↑ 选大一圈 · ↓ 选小一圈」看过就不再出现（跨启动）", async () => {
   const app = await mark({ "mark.tip.step": "1" });
   await app.press("pick");

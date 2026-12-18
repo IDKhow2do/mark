@@ -9,6 +9,7 @@
  *        坐标都是全局 pt：屏上的画布与导出各自按原点平移。打码用系统层写好的缩小底图（Snap.blur）：马赛克逐格取一点放大成块，模糊整块放大画回。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
+import { imageURL } from "./imagePath";
 import { OffscreenCanvas, type CanvasRenderingContext2D } from "nsh";
 import { C, F, INK, T } from "./design";
 import type { Point, Rect, Snap } from "./os";
@@ -186,7 +187,7 @@ const NOTCH = 0.75; // 燕尾收进到头长的几成
 const MAX_CELLS = 6000; // 格子太多时放大格子，屏上重画不卡
 function drawMosaic(cx: CanvasRenderingContext2D, s: Shape, r: Rect, snap: Base) {
   const k = snap.blurScale;
-  const src = "file://" + snap.blur;
+  const src = imageURL(snap.blur);
   cx.beginPath();
   cx.rect(r.x, r.y, r.w, r.h);
   cx.clip();
@@ -386,7 +387,7 @@ async function offscreen(snap: Snap, sel: Rect, shapes: Shape[]): Promise<Uint8A
   const canvas = new OffscreenCanvas(sel.w, sel.h);
   const cx = canvas.getContext("2d");
   const s = snap.scale;
-  cx.drawImage("file://" + snap.image, (sel.x - snap.frame.x) * s, (sel.y - snap.frame.y) * s, sel.w * s, sel.h * s, 0, 0, sel.w, sel.h);
+  cx.drawImage(imageURL(snap.image), (sel.x - snap.frame.x) * s, (sel.y - snap.frame.y) * s, sel.w * s, sel.h * s, 0, 0, sel.w, sel.h);
   drawShapes(cx, shapes, { x: sel.x, y: sel.y }, snap);
   const blob = await canvas.convertToBlob({ type: "image/png", scale: s });
   return new Uint8Array(await blob.arrayBuffer());

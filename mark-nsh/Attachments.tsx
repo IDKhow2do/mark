@@ -9,6 +9,7 @@
  *        Esc 先关看图、←/→ 换一张由 Mark.tsx 绑定；看图开着时面板与审阅下拉不因失焦收起。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
+import { imageURL } from "./imagePath";
 import { effect, Image, signal, Text, untracked, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { dropToken, imageNo, pastedOf, pictureName } from "./attach";
@@ -64,7 +65,7 @@ export function ImageViewer(p: { x: number; y: number; w: number; h: number }) {
       {/* 点图不关：图自己接住这一下 */}
       <View testID="viewer-image" onPress={() => {}} style={{ ...ease(), transform: `scale(${zoom()})`, cursor: "zoom-in" }}>
         <Image
-          src={"file://" + v().path + "/" + shot()}
+          src={imageURL(v().path + "/" + shot())}
           style={{ width: p.w - 2 * VIEW.margin, height: p.h - 2 * VIEW.margin - VIEW.caption, objectFit: "contain" }}
         />
       </View>
@@ -184,7 +185,7 @@ export function Attachments(p: AttachmentsProps) {
           style={{ width: Z.thumb, height: Z.thumb, cursor: "zoom-in" }}
         >
           <Image
-            src={"file://" + p.path + "/" + img.shot}
+            src={imageURL(p.path + "/" + img.shot)}
             style={{ width: Z.thumb, height: Z.thumb, objectFit: "cover", borderRadius: R.button, borderWidth: 1, borderColor: C.line, backgroundColor: C.band }}
           />
           <View

@@ -22,7 +22,7 @@
  *        元素、区域与点必须写一句话才记下：回车时没写字只在输入框里提醒（nudge），Esc 连同冻结的截图一起丢掉。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
-import { signal } from "nsh";
+import { platform, signal } from "nsh";
 import { M } from "./design";
 import { bound, center, contains, grow, intersects, MOVE, same, union } from "./geometry";
 import { partLetter } from "./overview";
@@ -43,6 +43,7 @@ export type Draft = {
   text?: string;
   ocr?: boolean; // text 是截图识别出来的，可能认错字
   point?: Point; // 选中整扇窗口（或几乎整扇）时点下的那一点
+  click?: Point; // Windows 输入框的落点。只用于显示，不改变截图范围和写入项目的标注
   marks?: Rect[]; // 框文字：每行一段的高亮（选中的那些字），rect 是它们的外框
   scene?: Scene; // 选中那一刻冻结的现场（截图，区域另有框里的字与元素）；文字没有
   saved?: { path: string; n: number }; // 已经记下（粘贴图片时提前记）：回车只改说明
@@ -258,11 +259,13 @@ async function pump() {
   }
   inFlight = false;
 }
-// 用户调粗过粒度（level > 0）且新结果的链里还有那一级时沿用它；没调过就取最深的元素
+// 同一控件上保留手动选择的范围。Windows 的很多控件共享同一个大容器，
+// 当指针移到另一个控件时恢复最细一级，避免整窗高亮把新目标一直盖住。
 function levelIn(target: Target, before: Hovered | null) {
   if (!before || before.level === 0) return 0;
+  if (platform.os === "windows" && (!target.chain[0] || !sameElement(target.chain[0], before.target.chain[0]!))) return 0;
   const kept = target.chain.findIndex((e) => sameElement(e, before.target.chain[before.level]!));
-  return kept > 0 ? kept : 0;
+  return kept > 0 && usefulLevels(target.chain).includes(kept) ? kept : 0;
 }
 
 // ---- 热区：高亮不在控件边缘来回闪 ----
@@ -300,7 +303,7 @@ function show(target: Target, p: Point) {
   if (move === "keep") {
     unwait();
     // 同一个元素：换成新读到的链（祖先可能更全），粒度照旧，不触发重绘
-    if (before && next && sameElement(lit(before), lit(next)) && before.target.chain.length !== target.chain.length)
+    if (before && next && sameElement(lit(before), lit(next)) && (before.level !== next.level || before.target.chain.length !== target.chain.length))
       hovered.set(next);
     return;
   }
@@ -322,13 +325,19 @@ function show(target: Target, p: Point) {
 // ---- 粒度：外框相同的几级算一级 ----
 // 按钮与它里面一样大的文字、窗口与铺满它的内容区，换过去高亮不动，按 ↑↓ 像没反应。
 // 有用的粒度是每一段外框相同的几级里最外层的那个（元素名更像人说的「按钮」「窗口」），由里到外排。
-export function usefulLevels(chain: readonly Element[]): number[] {
-  return chain.flatMap((e, i) => (chain[i + 1] && same(chain[i + 1]!.frame, e.frame) ? [] : [i]));
+// Windows UIA 的同一条边有时因缩放取整相差一个逻辑点。
+function sameRange(a: Rect, b: Rect, windows = platform.os === "windows") {
+  if (!windows) return same(a, b);
+  return Math.abs(a.x - b.x) <= 1 && Math.abs(a.y - b.y) <= 1 &&
+    Math.abs(a.x + a.w - b.x - b.w) <= 1 && Math.abs(a.y + a.h - b.y - b.h) <= 1;
+}
+export function usefulLevels(chain: readonly Element[], windows = platform.os === "windows"): number[] {
+  return chain.flatMap((e, i) => (chain[i + 1] && sameRange(chain[i + 1]!.frame, e.frame, windows) ? [] : [i]));
 }
 // 从 level 往外（+1）或往里（-1）换到外框不同的下一级；没有就 null
 export function nextLevel(chain: readonly Element[], level: number, delta: 1 | -1): number | null {
   const here = chain[level]!.frame;
-  const levels = usefulLevels(chain).filter((l) => (delta > 0 ? l > level : l < level) && !same(chain[l]!.frame, here));
+  const levels = usefulLevels(chain).filter((l) => (delta > 0 ? l > level : l < level) && !sameRange(chain[l]!.frame, here));
   return (delta > 0 ? levels[0] : levels.at(-1)) ?? null;
 }
 // 换粒度后小签上的层级：外一圈、这一圈、里一圈（至多三级，没有的不写），只写角色名
@@ -349,7 +358,7 @@ let crumbTimer: number | undefined;
 // +1 变粗（往窗口方向），-1 变细；外框相同的几级一次跳过
 export function step(delta: 1 | -1) {
   const h = hovered();
-  if (!h || (draft() && !hovering())) return;
+  if (!h || !hovering()) return;
   const level = nextLevel(h.target.chain, h.level, delta);
   if (level === null) return;
   unwait();
@@ -526,7 +535,7 @@ export async function up(p: Point, alt = false) {
     const target = { ...fresh.target, chain: fresh.target.chain.slice(fresh.level) };
     const point = wholeWindow(element, target) ? { point: { x: Math.round(p.x), y: Math.round(p.y) } } : {};
     readElement(scene, element, "point" in point);
-    open({ kind: "element", rect: element.frame, target, scene, ...point });
+    open({ kind: "element", rect: element.frame, target, scene, ...point, ...(platform.os === "windows" ? { click: p } : {}) });
   } else {
     const target = fresh.target;
     const point = { x: Math.round(p.x), y: Math.round(p.y), w: 1, h: 1 };
@@ -552,13 +561,13 @@ async function addPart(p: Point, at: number) {
   const d = draft();
   if (at !== epoch || !pick || !groupable(d)) return;
   const element = pick.target.chain[pick.level];
-  if (!element || element.role === "AXWindow") return;
+  if (!element || element.role === "AXWindow" || element.role === "Window") return;
   const part = { ...pick.target, chain: pick.target.chain.slice(pick.level) };
   const before = d.targets ?? [d.target];
   const parts = before.some((t) => sameTarget(t, part)) ? before.filter((t) => !sameTarget(t, part)) : [...before, part];
   if (!parts.length) return;
   const rect = bound(parts.map((t) => t.chain[0]!.frame))!;
-  draft.set({ ...d, target: parts[0]!, rect, targets: parts.length > 1 ? parts : undefined });
+  draft.set({ ...d, target: parts[0]!, rect, targets: parts.length > 1 ? parts : undefined, ...(d.click ? { click: p } : {}) });
 }
 
 // ⌘ 拖动：从起点的元素拉一根箭头到松手处，记成「把它挪到这里」；松手处最深的元素说明挪到谁上面
@@ -581,7 +590,8 @@ async function pickMove(from: Point, to: Point, at: number) {
 const WHOLE = 0.8;
 function wholeWindow(e: Element, t: Target) {
   const win = t.window?.frame;
-  if (!win) return false;
+  if (e.role === "Window") return true;
+  if (!win || win.w <= 0 || win.h <= 0) return false;
   return e.role === "AXWindow" || e.frame.w * e.frame.h >= WHOLE * win.w * win.h;
 }
 

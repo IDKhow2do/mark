@@ -2,7 +2,7 @@
  * [INPUT]: 依赖 pick 的草稿、批注文字、空回车的提醒 nudge 与确认动作，geometry 的 anchorNear，prompt 的 describe，
  *           design 的纸面、图标与打字手感（inkCaret、sendPop），self 的部件登记，talk 的按住说话状态，attach 的图片指代与原子编辑，Attachments 的缩略图，NSH Image / View / Text / signal 与 nsh/base 的 Input。
  * [OUTPUT]: 提供 Composer：贴着框出现的输入框，COMPOSER 尺寸常量，composerSize（随行数长高后的尺寸）。
- * [POS]: Stage 里的就地输入。位置只由框决定：框下边外侧，放不下去上边外侧，都放不下（几乎整屏）进框里右下角；
+ * [POS]: Stage 里的就地输入。Windows 单击时跟随点击处，其余跟随框：框下边外侧，放不下去上边外侧，都放不下（几乎整屏）进框里右下角；
  *        始终留在本屏可见区内。回车记下，⇧回车换行，最多长到 8 行，再多就在框里滚动。
  *        粘贴图片：这条立刻记下，光标处插入「[图片 #k]」（删到它整块删掉），输入框下方一排缩略图（悬停出 ×，点开看大图），框跟着长高。
  *        从截图来的一条（截图里点「批注」）：下方是截下的图（带画的标注），不出「读文字」；不写字回车也记下（记作「见图」）。
@@ -16,7 +16,7 @@ import { Input } from "nsh/base";
 import { imageNo, keepAtomic, tokenOf } from "./attach";
 import { Attachments, hasUndo } from "./Attachments";
 import { C, ease, enter, F, Icon, inkCaret, material, paper, R, S, sendPop, SP, T, Z, type Glyph } from "./design";
-import { anchorNear, toLocal, type Screen } from "./geometry";
+import { anchorNear, composerAnchor, toLocal, type Screen } from "./geometry";
 import { draft, needsWords, nudge, pasteShot, readArea, save, say, type Draft } from "./pick";
 import { describe } from "./prompt";
 import { part } from "./self";
@@ -42,9 +42,10 @@ export function Composer(p: { screen: Screen }) {
   let input: InputRef | undefined;
   textHeight.set(COMPOSER.line);
   const size = () => composerSize(d());
-  const at = () => toLocal({ ...anchorNear(d().rect, size(), p.screen.visible, tallest(d()), composerSize(d(), 0).h), ...size() }, p.screen);
+  const anchor = () => composerAnchor(d().rect, d().click);
+  const at = () => toLocal({ ...anchorNear(anchor(), size(), p.screen.visible, tallest(d()), composerSize(d(), 0).h), ...size() }, p.screen);
   // 从目标一侧浮出：在目标下方就从上往下落 4pt，同时由 0.97 放大到 1
-  const motion = enter(d().rect.y > at().y ? 4 : -4, 0.97);
+  const motion = enter(anchor().y > at().y + p.screen.frame.y ? 4 : -4, 0.97);
   // 打字的手感（与 Looper 输入框同一套）：自己画的墨线光标；能记下了记下键弹一下，之前是淡的
   const ink = inkCaret(C.mark);
   const pop = sendPop();

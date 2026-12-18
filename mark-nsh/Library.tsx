@@ -10,6 +10,7 @@
  *        拾取中面板不接指针、失焦不收，供批注 Mark 自己。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
+import { imageURL } from "./imagePath";
 import { effect, Image, keymap, Scroll, signal, Text, View, type InputRef } from "nsh";
 import { imageNo, keepAtomic, pastedOf, picturesOf, sceneOf, tokenOf } from "./attach";
 import { Attachments, hasUndo, openViewer, viewing } from "./Attachments";
@@ -281,7 +282,7 @@ function BeforeAfter(p: { path: string; item: Item; after: After }) {
         {label}
       </Label>
       <Image
-        src={"file://" + p.path + "/" + shot}
+        src={imageURL(p.path + "/" + shot)}
         style={{ height: PAIR_H, objectFit: "contain", borderRadius: R.xs, borderWidth: 1, borderColor: C.line, backgroundColor: C.band }}
       />
     </View>

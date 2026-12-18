@@ -2,7 +2,7 @@
  * [INPUT]: 依赖 os.ts 的 Point、Rect 类型。不依赖 NSH，可在任何引擎里单测。
  * [OUTPUT]: 提供 Screen、Edge、Dock、Side、HANDLE / SLOT（把手内部排布）、PILL（收起）、OPEN（展开）、TIP_ROOM、TAB、MAGNET / HYST、Pull，
  *           以及 screenAt、follow、pullOf / tabRect / pulled（拖动中的磁吸与变形，只认桌面外沿）、settle、unsnap、openSide、sideOf / HOP_HYST（带滞后的展开朝向）、openRect、tipBelow、dropAt、
- *           anchorNear、beside、chipAt、hintOnTop（手势提示让开正在选的东西）、clampRect、toLocal、union 等纯几何函数。
+ *           composerAnchor、anchorNear、beside、chipAt、hintOnTop（手势提示让开正在选的东西）、clampRect、toLocal、union 等纯几何函数。
  * [POS]: mark-nsh 的坐标与摆放规则。所有输入输出都是全局逻辑点，跨屏、跨缩放都同一套。
  *        dock.ts 用它决定把手落点，Stage / Library 用它摆放输入框与面板。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -242,6 +242,15 @@ export function hintOnTop(visible: Rect, busy: (Rect | undefined)[], band: numbe
   const top = { x: visible.x, y: visible.y, w: visible.w, h: band };
   const live = busy.filter((r): r is Rect => !!r);
   return live.some((r) => intersects(r, bottom)) && !live.some((r) => intersects(r, top));
+}
+
+// 单击时跟随落点。小按钮避开上下边缘，长列表和整窗只避开指针附近，不能被容器边界推到远处。
+// 没有单击位置时沿用框选、文字和移动标注原来的摆放规则。
+export function composerAnchor(rect: Rect, click?: Point): Rect {
+  if (!click) return rect;
+  const top = clamp(rect.y, click.y - 36, click.y);
+  const bottom = clamp(rect.y + rect.h, click.y, click.y + 36);
+  return { x: click.x, y: top, w: 0, h: bottom - top };
 }
 
 // 先放框的下边外侧，左缘对齐框；下面放不下就放上边外侧（底边贴着框，长高时往上长）；

@@ -11,6 +11,7 @@
  *        它是不激活应用的面板：打开即拿键盘，前台仍是原应用，收起后不用点回去。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
+import { imageURL } from "./imagePath";
 import { computed, createMotion, effect, Image, keymap, reduceMotion, Scroll, signal, Text, untracked, View, type InputRef } from "nsh";
 import { imageNo, keepAtomic, picturesOf, tokenOf } from "./attach";
 import { openViewer, viewing } from "./Attachments";
@@ -177,7 +178,7 @@ function Row(p: { path: string; item: Item }) {
           }}
           style={{ cursor: "zoom-in" }}
         >
-          <Image src={"file://" + p.path + "/" + shot} style={{ width: 40, height: 28, borderRadius: R.xs, borderWidth: 1, borderColor: C.line, backgroundColor: C.band }} />
+          <Image src={imageURL(p.path + "/" + shot)} style={{ width: 40, height: 28, borderRadius: R.xs, borderWidth: 1, borderColor: C.line, backgroundColor: C.band }} />
         </View>
       ) : null}
     </View>

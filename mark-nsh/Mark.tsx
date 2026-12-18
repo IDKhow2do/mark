@@ -8,7 +8,7 @@
  *           截图 ⌥W、截图并钉住、钉住剪贴板里的图（按了才读剪贴板）、交出去、新建组、打开项目面板；各自 220ms 内的重复只算一次）；
  *           截图中回车与 ⌘C 复制、⌘S 存进当前组、⇧⌘S 另存为、⌘Z / ⇧⌘Z 撤销重做、方向键挪选区（⇧ 十倍）、工具键（设置里的「截图里」，打字时归输入框）与批注这张图（默认 ⌘↩）；钉图拿着键盘时 ⌘C 复制、⌘0 回到 100%；
  *           录快捷键时这些应用内快捷键都把按键交给录制（appKey），Esc 只取消录制。
- *           接 mark://reshoot 链接（after 的 openLink：拍改后图），拾取中与截图中另注册系统级 Esc（退出即注销）并读按住说话的键（talk），盖满整屏的层开着时向系统层的看门狗报平安（guard），
+ *           接 mark://reshoot 链接（after 的 openLink：拍改后图），拾取中与截图中另注册系统级 Esc（退出即注销），Windows 选范围时也注册 ↑↓，打开输入框就释放，并读按住说话的键（talk），盖满整屏的层开着时向系统层的看门狗报平安（guard），
  *           global 为 false 时不注册系统级快捷键，shortcut 为 false 时只不注册这八个系统级快捷键（注册的改了设置即换，录制中让出来）；
  *           macOS 的应用菜单（标准菜单加「设置…」），菜单栏图标（开始批注、截图、钉住剪贴板里的图（只在点了才读剪贴板）、项目，设了快捷键的写上、设置…、检查更新（有新版本时写版本号，点了去设置）、退出），完成启动（先读设置，开始查更新，再把旧的 ~/Documents/Mark 搬到 ~/Mark，提示一次）。另供 ToastChip、toastAt 给预览铺用。
  * [POS]: Mark 的装配点。App.tsx 与 Preview.tsx 只差在用哪一个系统层，二者都调用这里。
@@ -27,7 +27,7 @@ import { escapeReview, ReviewWindow } from "./Review";
 import { armShortcut, cancelRecording, GLOBAL_KEYS, keyOf, loadPrefs, openSettings, recording, SNIP_KEYS, takeStroke, type GlobalKey } from "./prefs";
 import { SettingsWindow } from "./Settings";
 import { closeViewer, stepViewer, viewing, ViewerWindow } from "./Attachments";
-import { picking, start, step, stop, toggleText, undo } from "./pick";
+import { draft, picking, start, step, stop, toggleText, undo } from "./pick";
 import { closePin, copyPin, focusedPin, pinClipboard, pinMenu, resetPin } from "./pin";
 import { PinMenuWindow, PinWindows } from "./Pinned";
 import { finish, nudge, pickTool, redoInk, snipEscape, snipping, startSnip, undoInk } from "./snip";
@@ -135,6 +135,24 @@ function escapeWhilePicking() {
     } else if (!busy && held) {
       held = false;
       GlobalShortcut.unregister("escape");
+    }
+  });
+}
+// Windows 的透明拾取层不一定有焦点。只在选范围时临时接收方向键，输入批注时交回编辑器。
+function arrowsWhilePicking() {
+  let held = false;
+  effect(() => {
+    const active = picking() && !draft() && !recording();
+    if (held === active) return;
+    held = active;
+    for (const key of ["up", "down"] as const) {
+      if (active) {
+        void GlobalShortcut.register(key, () => {
+          if (held) step(key === "up" ? 1 : -1);
+        }).catch(() => false);
+      } else {
+        GlobalShortcut.unregister(key);
+      }
     }
   });
 }
@@ -308,6 +326,7 @@ export function launch(root: () => JSX.Element = Mark, options: { global?: boole
   appKey(UNDO, () => (snipping() ? undoInk() : undo()), { when: "notEditing" });
   snipKeys();
   if (options.global !== false) escapeWhilePicking();
+  if (options.global !== false && platform.os === "windows") arrowsWhilePicking();
   talkWhilePicking();
   guardOverlay();
   // 有新版本时菜单里写版本号：跟着更新状态重设

@@ -6,6 +6,7 @@
  *        钉图与截图层一样是不激活应用的面板：按下时请系统层把它定为键盘窗口，前台仍是原应用。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
+import { imageURL } from "./imagePath";
 import { computed, effect, Image, signal, Text, untracked, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { C, F, Icon, M, paper, R, SP, T, Z, type Glyph } from "./design";
@@ -102,7 +103,7 @@ export function PinView(p: { pin: Pin }) {
         pinMenu.set({ id, at: os().pointer() });
       }}
     >
-      <Image src={"file://" + p.pin.path} style={{ width: "100%", height: "100%", pointerEvents: "none" }} />
+      <Image src={imageURL(p.pin.path)} style={{ width: "100%", height: "100%", pointerEvents: "none" }} />
       {zoomShown() === id ? (
         <View style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center", pointerEvents: "none" }}>
           <View testID={id + "-zoom"} style={{ ...paper(R.pill), height: Z.tip, paddingHorizontal: SP.s8, justifyContent: "center" }}>
