@@ -2,7 +2,7 @@
 //          Windows.Media.Ocr 识字、Win32 剪贴板（"PNG"、CF_DIBV5、CF_DIB、CF_HDROP），png crate 编解码。
 // [OUTPUT]: 提供 capture（截图存 PNG）、Still / freeze（选中即冻结整屏）、covered / pixels / region / write_png / read_png（取像素与 PNG 互转，
 //           写哪几张图由 crate 的 shots 决定）、
-//           ocr（截图后识字）、clipboard_image（剪贴板图片存 PNG）。
+//           ocr（截图后识字）、clipboard_image（剪贴板图片存 PNG）、copy_png（同时写入 PNG 和 DIB）。
 // [POS]: 在 win 中按需取像素。落盘一律「临时文件 → 改名」。只经过 cargo check，运行时未验证。
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
@@ -110,8 +110,7 @@ fn monitor_px(p: Point) -> RECT {
 // ============================================================================
 
 fn grab(rect: Rect, include_self: bool) -> Result<Pixels> {
-    let (x0, y0, _) = to_physical(Point { x: rect.x, y: rect.y });
-    let (x1, y1, _) = to_physical(Point { x: rect.x + rect.w, y: rect.y + rect.h });
+    let (x0, y0, x1, y1) = super::pixel_bounds(&monitors(), rect);
     let (w, h) = ((x1 - x0).max(0), (y1 - y0).max(0));
     if w == 0 || h == 0 {
         return Err(Error::new("截图范围为空"));
@@ -247,6 +246,10 @@ pub fn write_png(image: &Image, dest: &Path) -> Result<()> {
 /// 读 PNG 成 RGBA（只认 8 位 RGBA / RGB，Mark 自己写的都是 RGBA）。
 pub fn read_png(path: &Path) -> Result<Image> {
     let bytes = std::fs::read(path).map_err(|e| Error::io("读不了图片", path, e))?;
+    decode_png(&bytes)
+}
+
+fn decode_png(bytes: &[u8]) -> Result<Image> {
     let fail = |e: png::DecodingError| Error::new(format!("PNG 解码失败：{e}"));
     let mut reader = png::Decoder::new(std::io::Cursor::new(bytes)).read_info().map_err(fail)?;
     let mut buf = vec![0; reader.output_buffer_size().ok_or_else(|| Error::new("PNG 太大"))?];
@@ -309,9 +312,9 @@ pub(super) fn ocr(rect: Rect) -> Result<TextRead> {
 struct Clipboard;
 
 impl Clipboard {
-    fn open() -> Option<Self> {
+    fn open(owner: Option<HWND>) -> Option<Self> {
         for _ in 0..5 {
-            if unsafe { OpenClipboard(None) }.is_ok() {
+            if unsafe { OpenClipboard(owner) }.is_ok() {
                 return Some(Clipboard);
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
@@ -350,6 +353,89 @@ impl Drop for Clipboard {
     fn drop(&mut self) {
         let _ = unsafe { CloseClipboard() };
     }
+}
+
+// 兼容只读 CF_DIB 的程序。40 字节 BITMAPINFOHEADER，正高度，像素自下而上。
+fn clipboard_dib(image: &Image) -> Vec<u8> {
+    let mut data = vec![0u8; 40];
+    data[0..4].copy_from_slice(&40u32.to_le_bytes());
+    data[4..8].copy_from_slice(&(image.w as i32).to_le_bytes());
+    data[8..12].copy_from_slice(&(image.h as i32).to_le_bytes());
+    data[12..14].copy_from_slice(&1u16.to_le_bytes());
+    data[14..16].copy_from_slice(&32u16.to_le_bytes());
+    data.reserve(image.px.len());
+    for row in image.px.chunks_exact(image.w * 4).rev() {
+        for p in row.chunks_exact(4) {
+            data.extend_from_slice(&[p[2], p[1], p[0], p[3]]);
+        }
+    }
+    data
+}
+
+struct ClipboardBlock(HGLOBAL);
+impl Drop for ClipboardBlock {
+    fn drop(&mut self) {
+        let _ = unsafe { windows::Win32::Foundation::GlobalFree(Some(self.0)) };
+    }
+}
+impl ClipboardBlock {
+    fn new(bytes: &[u8]) -> Result<Self> {
+        use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc};
+        unsafe {
+            let block = Self(GlobalAlloc(GMEM_MOVEABLE, bytes.len()).map_err(|_| Error::new("剪贴板内存不足"))?);
+            let ptr = GlobalLock(block.0);
+            if ptr.is_null() {
+                return Err(Error::new("锁定剪贴板内存失败"));
+            }
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr.cast(), bytes.len());
+            let _ = GlobalUnlock(block.0);
+            Ok(block)
+        }
+    }
+    fn publish(self, format: u32) -> bool {
+        use windows::Win32::System::DataExchange::SetClipboardData;
+        if unsafe { SetClipboardData(format, Some(HANDLE(self.0.0))) }.is_err() {
+            return false;
+        }
+        std::mem::forget(self); // 成功后由系统释放
+        true
+    }
+}
+
+pub fn copy_png(path: &Path) -> Result<()> {
+    use windows::Win32::System::DataExchange::EmptyClipboard;
+    use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, HWND_MESSAGE, WS_OVERLAPPED};
+    // 从工作线程调用。清空剪贴板前准备好数据和有效的所有者窗口，退出时先关闭剪贴板。
+    struct Owner(HWND);
+    impl Drop for Owner {
+        fn drop(&mut self) {
+            let _ = unsafe { DestroyWindow(self.0) };
+        }
+    }
+    let bytes = std::fs::read(path).map_err(|e| Error::io("读不了图片", path, e))?;
+    let dib = ClipboardBlock::new(&clipboard_dib(&decode_png(&bytes)?))?;
+    let png = ClipboardBlock::new(&bytes)?;
+    let format = unsafe { RegisterClipboardFormatW(w!("PNG")) };
+    let owner = Owner(unsafe {
+        CreateWindowExW(Default::default(), w!("STATIC"), w!(""), WS_OVERLAPPED, 0, 0, 0, 0, Some(HWND_MESSAGE), None, None, None)
+    }.map_err(|_| Error::new("无法创建剪贴板窗口"))?);
+    let _clip = Clipboard::open(Some(owner.0)).ok_or_else(|| Error::new("剪贴板被别的程序占用"))?;
+    unsafe { EmptyClipboard() }.map_err(|_| Error::new("无法清空剪贴板"))?;
+    let png_ok = format != 0 && png.publish(format);
+    let dib_ok = dib.publish(u32::from(CF_DIB.0));
+    if png_ok || dib_ok { Ok(()) } else { Err(Error::new("无法复制截图")) }
+}
+
+#[test]
+fn screenshot_png_to_windows_dib_preserves_rows_and_channels() {
+    let rgba = [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 1, 2, 3, 128];
+    let image = decode_png(&encode_png(2, 2, &rgba).unwrap()).unwrap();
+    let dib = clipboard_dib(&image);
+    assert_eq!(&dib[40..44], &[255, 0, 0, 255]);
+    let (w, h, bgra) = dib_to_bgra(&dib).unwrap();
+    assert_eq!((w, h), (2, 2));
+    assert_eq!(bgra, [0, 0, 255, 255, 0, 255, 0, 255, 255, 0, 0, 255, 3, 2, 1, 128]);
+    let _block = ClipboardBlock::new(&dib).unwrap();
 }
 
 /// 解出 DIB（BITMAPINFOHEADER 或 V5 头 + 像素）为自上而下的 BGRA。支持 24/32 位未压缩与位域。
@@ -391,7 +477,7 @@ fn dib_to_bgra(dib: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
 
 /// 依次试："PNG" 格式（浏览器、截图工具）、CF_DIBV5、CF_DIB、CF_HDROP 里的第一个 PNG 文件。
 pub(super) fn clipboard_image(dest: &Path) -> Result<Option<Shot>> {
-    let Some(clip) = Clipboard::open() else { return Err(Error::new("剪贴板被别的程序占用")) };
+    let Some(clip) = Clipboard::open(None) else { return Err(Error::new("剪贴板被别的程序占用")) };
     let png_format = unsafe { RegisterClipboardFormatW(w!("PNG")) };
     if png_format != 0
         && let Some(bytes) = clip.bytes(png_format)

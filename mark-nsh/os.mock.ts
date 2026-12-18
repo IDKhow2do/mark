@@ -268,7 +268,8 @@ export function createMockOS(options: MockOptions = {}): MockOS {
       };
     },
     writePng(bytes, dest): Shot {
-      if (!dest.startsWith("/") || !dest.endsWith(".png")) throw Error("图片要存到绝对路径的 .png：" + dest);
+      const absolute = /^(?:\/|[a-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+[\\/])/i.test(dest);
+      if (!absolute || !/\.png$/i.test(dest)) throw Error("图片要存到绝对路径的 .png：" + dest);
       const pixels = pngSize(bytes);
       note("writePng", { dest, pixels });
       return { path: dest, pixels };

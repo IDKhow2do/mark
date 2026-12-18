@@ -17,6 +17,13 @@
 import { expect, open, test, type App } from "nsh/test";
 import { INK } from "./design";
 import { DEFAULT_STYLES } from "./snip";
+import { imageName, imageURL } from "./imagePath";
+
+test("截图路径保留盘符、空格、井号与字面百分号，提示只显示文件名", () => {
+  expect(imageURL("C:\\My Images\\#1%20.png")).toBe("file:///C:/My%20Images/%231%2520.png");
+  expect(imageURL("/tmp/a #.png")).toBe("file:///tmp/a%20%23.png");
+  expect(imageName("C:\\图像\\截图.png")).toBe("截图.png");
+});
 
 const SURFACE = "snip-surface";
 const BUY = { x: 900, y: 524, w: 120, h: 32 }; // 「立即购买」，全局 pt（屏幕原点 0,0）
@@ -54,9 +61,9 @@ async function snip(app: App) {
   await app.waitFor("snip-frozen");
 }
 // 第二次截图（截屏记录已有一次）
-async function snip2(app: App) {
+async function snip2(app: App, shortcut = "alt+w") {
   await app.wait(300); // 快捷键 220ms 内的重复只算一次
-  await app.keyboard.press("alt+w");
+  await app.keyboard.press(shortcut);
   await app.waitFor(SURFACE);
   await app.waitUntil(() => ops(app, "snapScreen").length === 2);
 }
@@ -65,6 +72,44 @@ async function frame(app: App, r: { x: number; y: number; w: number; h: number }
   await sweep(app, { x: r.x, y: r.y }, { x: r.x + r.w, y: r.y + r.h });
   await app.waitFor("snip-bar");
 }
+
+test("Windows 吸附框和遮罩直接使用同一选区，不拉伸 1pt 边线", async () => {
+  const app = await open("./Preview.tsx", { platform: "windows", storage: { "preview.seed": "none" } });
+  await app.waitFor("handle");
+  await app.keyboard.press("ctrl+alt+a");
+  await app.waitFor("snip-frozen");
+  await app.hover(SURFACE);
+  await app.waitFor("snip-hover");
+  expect(app.layout("snip-hover")).toMatchObject({ x: BUY.x, y: BUY.y, width: BUY.w, height: BUY.h });
+  expect(app.layout("snip-dim-left")).toMatchObject({ width: BUY.x, height: BUY.h });
+  expect(app.layout("snip-dim-bottom")!.y).toBe(BUY.y + BUY.h);
+});
+
+test("Windows 截图与拾取切换：选区上下微调，Ctrl+C 复制，Ctrl+Shift+S 另存为", async () => {
+  const path = "C:\\图像\\截图 1.png";
+  const app = await open("./Preview.tsx", { platform: "windows", storage: { "preview.seed": "none", "preview.saveAs": path } });
+  await app.waitFor("handle");
+  await app.keyboard.press("ctrl+alt+m");
+  await app.waitFor("surface-0000000000000001");
+  await app.keyboard.press("ctrl+alt+a");
+  await app.waitFor("snip-frozen");
+  const r = { x: 200, y: 300, w: 320, h: 120 };
+  await frame(app, r);
+  await app.keyboard.press("up");
+  expect(sel(app).y).toBe(299);
+  await app.keyboard.press("shift+down");
+  expect(sel(app).y).toBe(309);
+  await app.keyboard.press("ctrl+c");
+  await app.waitUntil(() => ops(app, "copyPng").length === 1);
+  await snip2(app, "ctrl+alt+a");
+  await app.waitFor("snip-frozen");
+  await frame(app, r);
+  await app.keyboard.press("ctrl+shift+s");
+  await app.waitUntil(() => ops(app, "writePng").length === 2);
+  expect(ops(app, "writePng")[1].dest).toBe(path);
+  await app.waitFor("text:已另存为 截图 1.png");
+  expect(app.shows(SURFACE)).toBe(false);
+});
 
 test("⌥W 开截图：悬停吸附控件露像素尺寸，单击选它、压暗让出选区；工具条出现；Esc 放弃", async () => {
   const app = await mark();

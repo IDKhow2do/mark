@@ -13,7 +13,8 @@
  *        冻结的画面还在路上时（系统层写原图要一会儿）底下是活的屏幕，压暗照样盖着，看起来一样。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
-import { Canvas, computed, createMotion, effect, Image, signal, Text, untracked, View, type InputRef, type JSX, type Motion } from "nsh";
+import { imageURL } from "./imagePath";
+import { Canvas, platform, computed, createMotion, effect, Image, signal, Text, untracked, View, type InputRef, type JSX, type Motion } from "nsh";
 import { Input } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { C, enter, F, glide, Icon, INK, inkCaret, M, paper, R, Separator, SP, springy, STATE, T, Tip, ToolButton, Z, type Glyph } from "./design";
@@ -684,7 +685,7 @@ export function SnipLayer(p: { screen: Screen }) {
   const litHere = computed(() => !!lit());
   effect(() => {
     const r = lit();
-    untracked(() => hoverTo(hovered, r, r ? chipAt(r, local(s.visible)) : { x: 0, y: 0 }));
+    if (platform.os !== "windows") untracked(() => hoverTo(hovered, r, r ? chipAt(r, local(s.visible)) : { x: 0, y: 0 }));
   });
   // 子树只在出现与消失时重建：冻结的画面换了才换图，打字时输入框不重建（不然每打一个字丢一次焦点）
   const frozen = computed(() => session()?.snap?.image ?? null);
@@ -707,12 +708,14 @@ export function SnipLayer(p: { screen: Screen }) {
       onMouseUp={(e) => e.button === "middle" && pinNow()}
     >
       {frozen() ? (
-        <Image testID="snip-frozen" src={"file://" + frozen()} style={{ position: "absolute", left: 0, top: 0, width: s.frame.w, height: s.frame.h, pointerEvents: "none" }} />
+        <Image testID="snip-frozen" src={imageURL(frozen()!)} style={{ position: "absolute", left: 0, top: 0, width: s.frame.w, height: s.frame.h, pointerEvents: "none" }} />
       ) : null}
       {/* 组件体只跑一次：放进表达式里，选区或吸附的框一变就重画压暗 */}
       {sel() ? (
         <Dim hole={local(sel()!)} w={s.frame.w} h={s.frame.h} />
-      ) : litHere() ? null : (
+      ) : litHere() ? (
+        platform.os === "windows" ? <Dim hole={lit()} w={s.frame.w} h={s.frame.h} /> : null
+      ) : (
         <Dim hole={null} w={s.frame.w} h={s.frame.h} />
       )}
       <Canvas
@@ -747,7 +750,18 @@ export function SnipLayer(p: { screen: Screen }) {
       {sel() ? (
         <Selection r={local(sel()!)} live={dragging()} />
       ) : litHere() ? (
-        <HoverGlide g={hovered} w={s.frame.w} h={s.frame.h} label={lit() ? `吸附 ${lit()!.x},${lit()!.y} ${lit()!.w}×${lit()!.h}` : ""} size={pixelSize()} />
+        // On Windows a scaled 1pt edge rounds before stretching at fractional DPI.
+        // Lay out the border, mask and size label from the same local rectangle.
+        platform.os === "windows" ? (
+          <>
+            <View
+              testID="snip-hover"
+              accessibilityLabel={`吸附 ${lit()!.x},${lit()!.y} ${lit()!.w}×${lit()!.h}`}
+              style={{ position: "absolute", left: lit()!.x, top: lit()!.y, width: lit()!.w, height: lit()!.h, borderWidth: HOVER_EDGE, borderColor: C.mark, pointerEvents: "none" }}
+            />
+            <Chip id="snip-size" text={pixelSize()} at={chipAt(lit()!, local(s.visible))} />
+          </>
+        ) : <HoverGlide g={hovered} w={s.frame.w} h={s.frame.h} label={lit() ? `吸附 ${lit()!.x},${lit()!.y} ${lit()!.w}×${lit()!.h}` : ""} size={pixelSize()} />
       ) : null}
       {sel() ? <Chip id="snip-size" text={pixelSize()} at={chipAt(local(sel()!), local(s.visible))} /> : null}
       {typingAt() ? <TextBox at={local({ ...typingAt()!, w: 0, h: 0 })} maxW={local(s.visible).x + local(s.visible).w - local({ ...typingAt()!, w: 0, h: 0 }).x - GAP} /> : null}

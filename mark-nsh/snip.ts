@@ -17,6 +17,7 @@
  *        标注与选区都是全局 pt。截图前先退出拾取；截下的画面不含 Mark 自己（把手、钉住的图）。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
+import { imageName } from "./imagePath";
 import { computed, signal, Storage } from "nsh";
 import { INK, M } from "./design";
 import { screens } from "./dock";
@@ -576,7 +577,7 @@ export async function finish(kind: Finish) {
       if (!path) return void keyTick.set(keyTick() + 1); // 取消：回到截图接着改
       closeSnip();
       await osAsync().writePng(bytes, path);
-      return notify("已另存为 " + path.split("/").pop());
+      return notify("已另存为 " + imageName(path));
     }
     closeSnip();
     if (kind === "copy") {

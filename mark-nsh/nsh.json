@@ -1,8 +1,8 @@
 {
   "name": "Mark",
   "id": "dev.stem.mark",
-  "version": "0.4.002",
-  "build": 6,
+  "version": "0.4.003",
+  "build": 7,
   "application": { "quitMode": "explicit" },
   "schemes": ["mark"],
   "macos": {

@@ -10,15 +10,15 @@
  *        按住 ⇧ 时输入框开着也接着悬停，单击把元素加进这一条（每个元素一个框与字母 a、b、c）；⌘ 拖动从元素拉一根箭头到松手处（挪到这里），
  *        记下后编号与箭头留在屏上。按住 ⌥ 时光标变十字、元素高亮让开，指针处一个点写出会记下的坐标，提示里 ⌥ 一项亮起（单击记位置）；
  *        底部一条手势提示只在拾取中出现（含「按住 ⌃ 说话」），没有辅助功能授权时上面多一条提醒，点它去开；正在选的东西落在底边一带时提示挪到顶边。
- *        拿键盘时窗口还没出现就隔一会儿再要（没拿到键盘，指针移动送不过来，悬停会停住）。
+ *        Windows 单击跨屏窗口时，输入框和键盘归点击所在屏。拿键盘时窗口还没出现就隔一会儿再要。
  *        拖动中的影子沿速度方向略微拉长（squish 弹簧），只改 transform，不动影子的位置；从展开起拖时影子先展开再收起（GhostPill）；
  *        被桌面外沿吸住时画 Handle 的 Morph（胶囊渐变成细条），落定时从松手时的样子接着变成细条。
  *        影子按自己的展开朝向画（换朝向时里面的笔与抓手跳一下），落定动画按落点的朝向画，落定后不再换一次。
- *        悬停高亮框与元素名小签在元素之间按 spring-hover 弹簧滑过去（原生动画值，中途改道接着当下的位置与速度），
+ *        悬停高亮框与元素名小签在元素之间按 spring-hover 弹簧滑过去，Windows 用单个圆角框做布局动画，
  *        刚出现直接到位；减少动效时不移动，只淡一下。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
-import { cleanup, computed, createAnimatedValue, createMotion, effect, platform, reduceMotion, signal, Text, untracked, View, type AnimatedValue } from "nsh";
+import { cleanup, computed, createAnimatedValue, createMotion, effect, platform, reduceMotion, signal, Text, untracked, View, type AnimatedValue, type ViewRef } from "nsh";
 import { focusedWindow, Window } from "nsh/desktop";
 import { Composer } from "./Composer";
 import { ImageViewer, viewing } from "./Attachments";
@@ -62,17 +62,20 @@ import { notify, STEP_TIP_TEXT, stepTip } from "./ui";
 
 const WHEEL_STEP = 40; // 触控板累计这么多点才跳一级，鼠标滚轮一格一级
 
-function Frame(p: { r: Rect; kind?: "text" | "pin" | "live" }) {
+function Frame(p: { r: Rect; kind?: "text" | "pin" | "live"; hover?: { ref: (node: ViewRef) => void; fade: AnimatedValue } }) {
   const text = p.kind === "text";
   return (
     <View
+      ref={p.hover?.ref}
+      testID={p.hover ? "live-frame" : undefined}
       style={{
         position: "absolute",
         left: p.r.x,
         top: p.r.y,
         width: Math.max(p.r.w, 1),
         height: Math.max(p.r.h, 1),
-        borderRadius: text ? 2 : 3,
+        opacity: p.hover?.fade ?? 1,
+        borderRadius: text ? 2 : platform.os === "windows" ? 5 : 3,
         borderWidth: text ? 0 : p.kind === "pin" ? 1 : 1.5,
         borderColor: p.kind === "pin" ? alpha(C.mark, 0.55) : C.mark,
         backgroundColor: text ? alpha(C.mark, 0.16) : p.kind === "pin" ? C.transparent : alpha(C.mark, 0.07),
@@ -210,7 +213,8 @@ function Crumb(p: { outer: string | null; here: string; inner: string | null }) 
 
 // ---- 悬停高亮：在元素之间滑过去 ----
 // 框与小签各用一组原生动画值，按 spring-hover 弹簧走：临界阻尼不过冲，中途换目标从当下的位置与速度接着走，不跳也不重来。
-// 框画成四条边加一层底色，各自只用平移与沿长度方向的缩放，边线粗细不随大小变。刚出现时直接到位；
+// Windows 分数缩放下，1pt 的底图先取整为物理像素再放大，长度和右下角的平移会错位。
+// 所以 Windows 复用拖选的 Frame，整框做布局动画。其他平台保留四边各自缩放的原生动效。
 // 减少动效时不移动，换元素时淡一下（短促的交叉淡入）。动画值按屏建一次，换屏不重建
 type Glide = {
   box: ReturnType<typeof createMotion>; // translateX/Y = 左上角，scaleX/Y = 宽高（本屏坐标）
@@ -225,14 +229,15 @@ const glideOf = (id: string) => {
   return g;
 };
 const EDGE = 1.5; // 高亮框的边线粗细，与 Frame 的 live 一致
-function glideTo(g: Glide, r: Rect | null, chip: Point) {
+function glideTo(g: Glide, r: Rect | null, chip: Point, frame?: ViewRef) {
   const before = g.shown;
   g.shown = r;
   if (!r) return;
   const box = { translateX: r.x, translateY: r.y, scaleX: Math.max(r.w, 1), scaleY: Math.max(r.h, 1) };
   const tag = { translateX: chip.x, translateY: chip.y };
   const jump = !before || reduceMotion();
-  glide(g.box, box, jump);
+  if (platform.os !== "windows") glide(g.box, box, jump);
+  else if (!jump) frame?.animateLayout({ type: "spring", ...physics("hover") });
   glide(g.chip, tag, jump);
   if (before && reduceMotion()) {
     g.fade.set(0.35);
@@ -253,7 +258,6 @@ function Highlight(p: { g: Glide }) {
       <View style={{ ...edge, width: 1, height: EDGE, transform: [{ translateX: x }, { translateY: y.add(h).add(-EDGE) }, { scaleX: w }] }} />
       <View style={{ ...edge, width: EDGE, height: 1, transform: [{ translateX: x }, { translateY: y }, { scaleY: h }] }} />
       <View style={{ ...edge, width: EDGE, height: 1, transform: [{ translateX: x.add(w).add(-EDGE) }, { translateY: y }, { scaleY: h }] }} />
-      <Chip at={p.g} />
     </>
   );
 }
@@ -271,7 +275,7 @@ const gestures = (): [string, string][] =>
     ? [["拖动", "框文字"], ["单击", "选元素"], [POINT, "记位置"], [TALK(), "说话"], ["Esc", "退出"]]
     : [
         ["单击", "选元素"],
-        ["↑↓", "范围"],
+        [platform.os === "windows" ? "↑↓ / 滚轮" : "↑↓", "范围"],
         ["拖动", "框区域"],
         [POINT, "记位置"],
         [SHIFT + " 单击", "多选"],
@@ -413,6 +417,8 @@ export function StageLayer(p: { screen: Screen }) {
   const squish = squishy();
   // 悬停高亮：要画的目标（本屏坐标）。只在目标真的变了时推一次弹簧；框这棵子树只在出现与消失时重建
   const glide = glideOf(s.id);
+  let hoverFrame: ViewRef | undefined;
+  const hoverStyle = { ref: (node: ViewRef) => { hoverFrame = node; }, fade: glide.fade };
   const lit = computed(
     () => {
       const e = picking() && !alt() && (!box() || box()!.move) && (!draft() || adding()) ? chosen() : null;
@@ -423,7 +429,7 @@ export function StageLayer(p: { screen: Screen }) {
   const litHere = computed(() => !!lit());
   effect(() => {
     const r = lit();
-    untracked(() => glideTo(glide, r, r ? chipAt(r, { w: CHIP_W, h: 24 }, local(s.visible)) : { x: 0, y: 0 }));
+    untracked(() => glideTo(glide, r, r ? chipAt(r, { w: CHIP_W, h: 24 }, local(s.visible)) : { x: 0, y: 0 }, hoverFrame));
   });
   // 影子在不在本屏：单独算成一个布尔，拖动中它不变，影子这棵子树就不会每一步都重建（只改位置）
   const ghostHere = computed(() => !!ghost() && intersects(ghost()!, s.frame));
@@ -479,7 +485,12 @@ export function StageLayer(p: { screen: Screen }) {
             onTouchCancel={() => box.set(null)}
           />
         ) : null}
-        {litHere() ? <Highlight g={glide} /> : null}
+        {litHere() ? (
+          <>
+            {platform.os === "windows" ? <Frame r={lit()!} kind="live" hover={hoverStyle} /> : <Highlight g={glide} />}
+            <Chip at={glide} />
+          </>
+        ) : null}
         {box()?.move && mine(union(box()!.from, box()!.from)) ? (
           <Arrow a={local({ ...center(chosen()?.frame ?? union(box()!.from, box()!.from)), w: 0, h: 0 })} b={local({ ...box()!.to, w: 0, h: 0 })} id="arrow-live" />
         ) : null}
@@ -513,7 +524,7 @@ export function StageLayer(p: { screen: Screen }) {
               </View>
             </>
           ))}
-        {draft() && mine(draft()!.rect) ? (
+        {draft() && draftScreen(draft()!) === s.id ? (
           <>
             {draft()!.marks?.length ? (
               draft()!.marks!.filter(mine).map((m) => <Frame r={local(m)} kind="text" />)
@@ -595,6 +606,7 @@ function Landing(p: { screen: Screen }) {
 
 // 要键盘：刚打开的拾取层要等窗口真正出现才当得了键盘窗口，没拿到就隔一会儿再要，至多 KEY.tries 次。
 // 拿不到键盘时 AppKit 不把指针移动送给它，悬停高亮会停住；拾取关了或换了草稿就不再要
+const draftScreen = (d: Draft) => screenAt(screens(), d.click ?? center(d.rect)).id;
 const KEY = { tries: 12, every: M.instant };
 async function takeKeyboard(id: string, frame: Rect, d: Draft | null) {
   for (let i = 0; i < KEY.tries; i++) {
@@ -625,7 +637,7 @@ function StageWindow(p: { screen: Screen }) {
   effect(() => {
     const d = draft();
     if (!picking()) return;
-    const here = d ? screenAt(screens(), center(d.rect)).id === s.id : contains(s.frame, os().pointer());
+    const here = d ? draftScreen(d) === s.id : contains(s.frame, os().pointer());
     if (!here) return;
     // 只跟着拾取开关、草稿与屏幕走：别的窗口开关（提示条、审阅下拉）不该让这里重新要键盘，重新要的那一下会吞掉按键
     untracked(() => void takeKeyboard(id, s.frame, d));

@@ -129,6 +129,14 @@ test("从卡片进按钮：贴着边要停够才换；在按钮边上抖也至�
   stop();
 });
 
+test("Windows 同范围的嵌套容器只占一档，保留原始控件链", () => {
+  const node = (w: number) => ({ role: "Group", frame: { x: 10, y: 10, w, h: 32 } });
+  const chain = [node(120), node(120.5), node(320), node(320), node(820)];
+  expect(usefulLevels(chain, true)).toEqual([1, 3, 4]);
+  expect(usefulLevels(chain, false)).toEqual([0, 1, 3, 4]);
+  expect(chain.length).toBe(5);
+});
+
 test("调粗的粒度在同一元素里小幅移动时保留", async () => {
   install(createMockOS());
   await start();

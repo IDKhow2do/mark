@@ -8,6 +8,7 @@
  *        钉图是 Mark 自己的窗口：截图与批注截屏默认都不含它（系统层排除 Mark 进程），includeSelf 时才在。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
+import { imageName } from "./imagePath";
 import { signal } from "nsh";
 import { readFile } from "fs/promises";
 import { M } from "./design";
@@ -122,10 +123,10 @@ export async function saveAsPin(id: string) {
   const p = find(id);
   if (!p) return;
   try {
-    const path = await osAsync().saveAs(p.path.split("/").pop()!.replace(/^pin-\d+/, "钉图"));
+    const path = await osAsync().saveAs(imageName(p.path).replace(/^pin-\d+/, "钉图"));
     if (!path) return;
     await osAsync().writePng(await readFile(p.path), path);
-    notify("已另存为 " + path.split("/").pop());
+    notify("已另存为 " + imageName(path));
   } catch (e) {
     notify("没存成" + why(e));
   }

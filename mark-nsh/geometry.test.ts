@@ -5,12 +5,23 @@
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 import { expect, test } from "nsh/test";
-import { anchorNear, beside, center, chipAt, follow, hintOnTop, HOP_HYST, MAGNET, MARGIN, OPEN, PILL, pulled, pullOf, settle, sideOf, TAB, unsnap, type Screen } from "./geometry";
+import { anchorNear, beside, center, chipAt, composerAnchor, follow, hintOnTop, HOP_HYST, MAGNET, MARGIN, OPEN, PILL, pulled, pullOf, settle, sideOf, TAB, unsnap, type Screen } from "./geometry";
 
 // 左边一块 2x 的 1440×900，右边一块 1x 的 1920×1080，顶边不齐
 const RETINA: Screen = { id: "a", frame: { x: 0, y: 0, w: 1440, h: 900 }, visible: { x: 0, y: 25, w: 1440, h: 875 }, scale: 2 };
 const PLAIN: Screen = { id: "b", frame: { x: 1440, y: -180, w: 1920, h: 1080 }, visible: { x: 1440, y: -180, w: 1920, h: 1040 }, scale: 1 };
 const BOTH = [RETINA, PLAIN];
+
+test("单击跨屏窗口以点击处为准，靠边避开任务栏，输入多行不换边", () => {
+  const window = { x: 0, y: -180, w: 3360, h: 1080 };
+  const v = PLAIN.visible;
+  const place = (x: number, y: number, h = 86) =>
+    anchorNear(composerAnchor(window, { x, y }), { w: 340, h }, v, 226);
+  expect(place(2000, -90)).toMatchObject({ x: 2000, y: -44 });
+  expect(place(3350, 849)).toMatchObject({ x: 3008, y: 717 });
+  expect(place(3350, 849, 226)).toMatchObject({ x: 3008, y: 577 });
+  expect(composerAnchor(window)).toEqual(window);
+});
 
 test("拖动只看指针走过的距离，跨屏与缩放无关", () => {
   const start = { x: 700, y: 400 };
