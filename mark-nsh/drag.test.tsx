@@ -237,7 +237,7 @@ test("越过展开朝向的分界：笔与抓手只跳一次，外框照旧零�
   const back = await dragSteps(app, Array.from({ length: 16 }, (_, i) => ({ x: -i * 16, y: 0 })));
   report("拖回去", back, app, 1);
   expect(app.storage()["mark.hops"]).toBe("1"); // 这一次拖动里换了一次边
-});
+}, 60_000); // 36 步逐帧量，本机约 26 s，CI 的 macOS 机器更慢：给 60 s
 
 // 无头与真实窗口都能跑：nsh test drag.test.tsx --target macos --filter 真实窗口
 test("真实窗口拖动：每一帧的位移都等于指针那一帧的位移，没有跳帧", async () => {
