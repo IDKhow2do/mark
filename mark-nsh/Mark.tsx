@@ -2,7 +2,7 @@
  * [INPUT]: 依赖 Stage / Handle / Library / Review / Settings 五类窗口、Snipping 的截图层与 Pinned 的钉图窗口与 Attachments 的看图（窗口、开关与换一张），pick 的开始与退出，
  *           snip 的截图（开始、Esc、收尾动作、方向键与撤销重做），pin 的钉图（关、复制、回到 100%、钉住剪贴板里的图），talk 的读键开关，guard 的看门狗报平安，dock 的恢复，importer 的旧数据迁移，
  *           update 的应用内更新（启动时查、托盘的检查更新），projects 的当前项目与搬家后的路径更新，system 的 migrateRoot（旧根目录搬到 ~/Mark），prefs 的设置（读设置、八个全局快捷键与截图里的工具键、录制中让键、设置窗口开关），pick 的文字开关，ui 的 loadStepTip（「换粒度」提示看没看过），
- *           Handle 的交出去、新建组与历史（全局快捷键借用），ui 的提示与固定快捷键，design 的纸面，NSH 的 mount、keymap、platform 与 nsh/desktop 的托盘、应用菜单、全局快捷键。
+ *           Handle 的交出去、新建组与历史（全局快捷键借用），ui 的提示与固定快捷键，design 的纸面，NSH 的 mount、keymap、platform、appInfo、Storage（辅助功能这个版本问过没有）与 nsh/desktop 的托盘、应用菜单、全局快捷键。
  * [OUTPUT]: 提供 Mark（全部窗口的根，Probe 在外面再包一层）、launch(root, { global, shortcut })：挂载全部窗口，绑定 Esc（先关看大图，再截图、拾取、钉图菜单、拿着键盘的钉图）、看图时的 ←/→、↑↓、⌘Z（撤销这次刚记下的一条，Windows 为 Ctrl+Z）、
  *           ⌘V（文件夹页粘贴图片）、⌘,（设置，Windows 为 Ctrl+,；拾取中先退出拾取）与八个全局快捷键（设置里可改、可不设：开始标注 ⌥⌘M（开着的面板留着）、文字标注（拾取中切文字开关）、
  *           截图 ⌥W、截图并钉住、钉住剪贴板里的图（按了才读剪贴板）、交出去、新建组、打开项目面板；各自 220ms 内的重复只算一次）；
@@ -10,11 +10,11 @@
  *           录快捷键时这些应用内快捷键都把按键交给录制（appKey），Esc 只取消录制。
  *           接 mark://reshoot 链接（after 的 openLink：拍改后图），拾取中与截图中另注册系统级 Esc（退出即注销），Windows 选范围时也注册 ↑↓，打开输入框就释放，并读按住说话的键（talk），盖满整屏的层开着时向系统层的看门狗报平安（guard），
  *           global 为 false 时不注册系统级快捷键，shortcut 为 false 时只不注册这八个系统级快捷键（注册的改了设置即换，录制中让出来）；
- *           macOS 的应用菜单（标准菜单加「设置…」），菜单栏图标（开始批注、截图、钉住剪贴板里的图（只在点了才读剪贴板）、项目，设了快捷键的写上、设置…、检查更新（有新版本时写版本号，点了去设置）、退出），完成启动（先读设置，开始查更新，再把旧的 ~/Documents/Mark 搬到 ~/Mark，提示一次）。另供 ToastChip、toastAt 给预览铺用。
+ *           macOS 的应用菜单（标准菜单加「设置…」），菜单栏图标（开始批注、截图、钉住剪贴板里的图（只在点了才读剪贴板）、项目，设了快捷键的写上、设置…、检查更新（有新版本时写版本号，点了去设置）、退出），完成启动（先读设置；macOS 上没开辅助功能时每个版本第一次启动替用户打开授权那一页；开始查更新，再把旧的 ~/Documents/Mark 搬到 ~/Mark，提示一次）。另供 ToastChip、toastAt 给预览铺用。
  * [POS]: Mark 的装配点。App.tsx 与 Preview.tsx 只差在用哪一个系统层，二者都调用这里。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
-import { effect, keymap, mount, platform, Text, UrlScheme, View, type JSX, type KeyBindingOptions } from "nsh";
+import { appInfo, effect, keymap, mount, platform, Storage, Text, UrlScheme, View, type JSX, type KeyBindingOptions } from "nsh";
 import { openLink } from "./after";
 import { Application, GlobalShortcut, Menu, Tray, Window } from "nsh/desktop";
 import { C, F, paper, R, T } from "./design";
@@ -269,8 +269,20 @@ function appMenu() {
   ]);
 }
 
+// 没开辅助功能时，这个版本第一次启动就替用户把 Mark 登记进系统列表（带图标）、弹系统的授权框并打开那一页，
+// 用户只要把 Mark 那一行打开。每个版本只问一次：GitHub 下载的包是 ad hoc 签名，更新后授权要重开，正好再问一次
+const ACCESS_ASKED = "mark.accessAsked";
+async function askAccessOnce() {
+  if (platform.os !== "macos" || os().permissions().accessibility) return;
+  const version = `${appInfo().version ?? ""}+${appInfo().build ?? 0}`;
+  if ((await Storage.getItem(ACCESS_ASKED)) === version) return;
+  await Storage.setItem(ACCESS_ASKED, version);
+  os().openPermissionSettings("accessibility");
+}
+
 async function boot(global: boolean) {
   await Promise.all([loadPrefs(), loadStepTip()]);
+  void askAccessOnce();
   // 应用内更新：读完设置（渠道）再查，之后每 6 小时一次
   startUpdates();
   // 系统级的开始标注：读完设置再注册，改了设置即换，录制中让出来

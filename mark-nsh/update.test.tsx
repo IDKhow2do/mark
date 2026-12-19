@@ -2,13 +2,13 @@
  * [INPUT]: 依赖 nsh/test、Preview.tsx（preview.update 换上不联网的更新源替身，做过的步骤记在 Storage "mock.update"）。
  * [OUTPUT]: 验证应用内更新：没有新版本（检查更新说已是最新）；有新版本（两处齿轮与「关于」上一个小点，写版本与更新内容，更新带进度、核对签名后装）；
  *           下载失败、清单签名不对、下好的包校验不过、新版本的签名与这台的 Mark 不同（请从源码构建更新）各说一句且不装；
- *           拾取中下好了就等，退出拾取才装；换每夜版渠道即按新渠道查；开发运行不查、不联网。
+ *           拾取中下好了就等，退出拾取才装；换每夜版渠道即按新渠道查，没配每夜版时不显示渠道、只查正式版；开发运行不查、不联网。
  * [POS]: update.ts 与设置「关于」一节的端到端回归。macOS 上真的签名核对见 os/src/update.rs 的测试。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 import { expect, open, test, type App } from "nsh/test";
 
-type Fake = { version?: string; notes?: string; fail?: string; steps?: number };
+type Fake = { channels?: boolean; version?: string; notes?: string; fail?: string; steps?: number };
 const ops = (app: App): string[] => JSON.parse(app.storage()["mock.update"] ?? "[]");
 const line = (app: App) => app.accessibility("settings-update-line")?.name ?? "";
 
@@ -114,6 +114,14 @@ test("换成每夜版渠道：存下来，并按新渠道查一次", async () =>
   await app.press("updateChannel-nightly");
   await app.waitUntil(() => ops(app).includes("check:nightly"));
   expect(JSON.parse(app.storage()["mark.settings"]).channel).toBe("nightly");
+});
+
+test("没配每夜版（发布包现在的样子）：不显示渠道，存过每夜版也只查正式版", async () => {
+  const app = await mark({ channels: false }, { "mark.settings": JSON.stringify({ channel: "nightly" }) });
+  await app.waitUntil(() => ops(app).length > 0);
+  expect(ops(app)).toEqual(["check:stable"]);
+  await about(app);
+  expect(app.shows("updateChannel-nightly")).toBe(false);
 });
 
 test("开发运行不查更新、不联网：设置里写明", async () => {

@@ -71,7 +71,7 @@ Windows #3758 (fixed by #3763 and #3910) was same-thread reentrancy: a borrow of
 
 ## What the app does meanwhile
 
-The app pins NSH 0.9.0 until a release includes the fix. It also keeps two protections of its own:
+The fix landed upstream as #6186 and shipped in NSH 0.10.0; the app now builds on 0.10.1. It still keeps two protections of its own:
 
 - **No in-process accessibility queries.** It no longer makes a system-wide hit test. It asks only other apps, by pid, and never its own pid.
 - **A native watchdog.** It does not depend on the JS runtime or on NSH's views. It hides the full-screen overlay if the UI stops reporting, if the main queue stops answering, or if a panic comes from `nsh-platform`. If that does not work, it ends the process.

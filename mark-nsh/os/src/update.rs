@@ -1,10 +1,12 @@
 // [INPUT]: 依赖 std 的文件与进程；macOS 上调用系统自带的 /usr/bin/codesign 与 /usr/bin/tar。
 // [OUTPUT]: 提供 update_signer（下好的新版本与正在跑的 Mark 是不是同一个签名；不是时给一句原因），
-//           以及供测试的 designated_requirement / satisfies / newest_download。
+//           以及供测试的 keeps_signer / designated_requirement / satisfies / newest_download。
 // [POS]: 应用内更新在 macOS 上的最后一道关。NSH 的更新器核对清单签名、版本、大小与 SHA-256，装之前只验新 app 的签名「有效」
 //        （ad hoc 也算有效）。可 macOS 的辅助功能、屏幕录制等授权绑在代码签名上：换成没签名或别人签的 Mark，授权全掉。
-//        所以装之前另验一次：新 app 必须满足正在跑的 Mark 的指定要求（designated requirement，含团队与证书）。
-//        正在跑的是 ad hoc 签名（要求只是 cdhash，任何新构建都满足不了）时一律拒绝。核对不了也拒绝（宁可不更新）。
+//        所以装之前另验一次：正在跑的 Mark 有稳定签名（本机 package.sh 用 Apple Development 签的）时，新 app 必须满足它的
+//        指定要求（designated requirement，含团队与证书），不然不装，免得 GitHub 上 ad hoc 的包换掉它、授权全掉。
+//        正在跑的是 ad hoc 签名（GitHub 下载的包，要求只是 cdhash）时照装：它的授权只认这一个构建，手动下载新版也一样要重开，
+//        Mark 重启后自己请用户再开辅助功能。核对不了稳定签名的也拒绝（宁可不更新）。
 //        下好的包在 NSH 的数据目录 updates/ 下：整包 download-<sha256>，增量拼出的 delta-<sha256>.tar；取最新的那个解到临时目录里验。
 //        Windows 没有绑签名的授权，不验。
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -23,6 +25,11 @@ pub fn update_signer(app_id: &str) -> Option<String> {
         let _ = app_id;
         None
     }
+}
+
+/// 正在跑的 Mark 的授权跟着签名身份走（不随构建变）时，新版本必须同一签名；ad hoc 的要求是 cdhash，只认这一个构建。
+pub fn keeps_signer(requirement: &str) -> bool {
+    !requirement.starts_with("cdhash")
 }
 
 /// updates/ 下最新的一份下好的包（整包或增量拼好的 tar），没有为 None。未下完的 .part 与锁文件不算。
@@ -47,7 +54,7 @@ pub use mac::{designated_requirement, satisfies};
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use super::newest_download;
+    use super::{keeps_signer, newest_download};
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
@@ -56,8 +63,8 @@ mod mac {
     pub(super) fn check(app_id: &str) -> Result<(), String> {
         let own = own_app().ok_or_else(|| format!("开发版不能自己更新，{FROM_SOURCE}"))?;
         let requirement = designated_requirement(&own).ok_or_else(|| format!("读不到这个 Mark 的签名，{FROM_SOURCE}"))?;
-        if requirement.starts_with("cdhash") {
-            return Err(format!("这个 Mark 没有稳定的签名，{FROM_SOURCE}"));
+        if !keeps_signer(&requirement) {
+            return Ok(()); // ad hoc：没有能保住的授权，照装
         }
         let home = std::env::var_os("HOME").ok_or_else(|| format!("找不到下好的新版本，{FROM_SOURCE}"))?;
         let updates = PathBuf::from(home).join("Library/Application Support").join(app_id).join("updates");
@@ -155,7 +162,7 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// 用 ad hoc 签一个最小的 .app：要求只是 cdhash，换一个构建（内容不同）就不满足——正是要拒绝的情形。
+    /// 用 ad hoc 签一个最小的 .app：要求只是 cdhash，换一个构建（内容不同）就不满足——所以 ad hoc 的 Mark 不拿它拦更新。
     #[cfg(target_os = "macos")]
     #[test]
     fn a_different_build_never_satisfies_an_ad_hoc_requirement() {
@@ -182,6 +189,8 @@ mod tests {
         let new = make("New", "new");
         let requirement = designated_requirement(&old).expect("ad hoc 签名也有指定要求");
         assert!(requirement.starts_with("cdhash"), "{requirement}");
+        assert!(!keeps_signer(&requirement), "ad hoc 的 Mark 不拦更新");
+        assert!(keeps_signer(r#"identifier "dev.stem.mark" and anchor apple generic and certificate leaf[subject.OU] = "TEAMID0000""#));
         assert!(satisfies(&old, &requirement), "自己满足自己的要求");
         assert!(!satisfies(&new, &requirement), "别的构建满足不了 ad hoc 的要求");
         // 要求写的团队不对：签名有效也不算

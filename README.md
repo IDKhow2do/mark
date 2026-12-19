@@ -23,7 +23,7 @@ Platforms: macOS 14+ (daily use) and Windows 11 (in testing).
 
 ## Build from source
 
-Requirements: [NSH 0.9.0](https://nsh.dev), Rust (stable), Node 22.
+Requirements: [NSH 0.10.1](https://nsh.dev), Rust (stable), Node 22.
 
 ```sh
 # macOS / Linux

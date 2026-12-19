@@ -1,5 +1,5 @@
 #!/bin/bash
-# [INPUT]: 依赖 NSH 0.9.0、Rust（os/ 的 mark-os）、Node（sources.mjs）、替身系统层 os.mock.ts。
+# [INPUT]: 依赖 NSH 0.10.1、Rust（os/ 的 mark-os）、Node（sources.mjs）、替身系统层 os.mock.ts。
 # [OUTPUT]: 重生成自标注的源码位置表，核对视觉值只来自设计变量，类型检查（含 cargo check）、无头测试（含 Rust 单测），
 #           clippy 与 Windows 交叉检查，macOS 上再跑真实窗口的拖动测量与截图。
 # [POS]: Mark 回归入口。界面测试全部跑在替身上，不碰真实系统。

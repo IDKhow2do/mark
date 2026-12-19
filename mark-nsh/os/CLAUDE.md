@@ -30,7 +30,7 @@
 
 依赖方向：lib → types、fs、frozen、shots、snip、update、platform（mac 或 win）。snip → platform（冻结整屏、切图缩小、写 PNG）。update 只用 std 与系统自带的 codesign、tar。shots → frozen、platform。mac/win 只依赖 types、frozen 和 lib 的 Error。fs 与 frozen 不碰平台 API（frozen 只暂存平台的 Still）。
 
-## NSH ↔ Rust（NSH 0.9.0）
+## NSH ↔ Rust（NSH 0.10.1）
 
 - ../nsh.json 写 `"rust": "os"`。`nsh check` 先 cargo check 这个 crate，再跑 tsc；`nsh test` 跑它的 cargo test。
 - crate 根的 `#[native_module("mark-os")]` 函数登记 `MarkOS`。`#[module]` 把 impl 里的 snake_case 函数导出为 camelCase。

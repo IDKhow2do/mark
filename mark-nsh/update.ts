@@ -1,12 +1,15 @@
 /**
  * [INPUT]: 依赖 NSH 的 appInfo / openUrl / platform / signal / effect / untracked / computed，nsh/updater（查、下、装并重启，签名与 SHA-256 由它核对），
  *           system 的 osAsync().updateSigner（macOS：新版本与正在跑的 Mark 是不是同一个签名），pick 的 picking / draft（用户在不在标注），prefs 的更新渠道。
- * [OUTPUT]: 提供 UpdateSource / useUpdateSource（更新源的接缝，预览与测试换成替身）、UpdateState / updateState（更新的状态）、newVersion（新版本号）、hasUpdate（有新版本：齿轮上的点）、
+ * [OUTPUT]: 提供 UpdateSource / useUpdateSource（更新源的接缝，预览与测试换成替身）、channelsOn（设置里显不显示渠道）、UpdateState / updateState（更新的状态）、newVersion（新版本号）、hasUpdate（有新版本：齿轮上的点）、
  *           checkUpdate（查一次；manual 时失败也说）、applyUpdate（下载、核对、等闲下来再装）、startUpdates（启动时查一次，之后每 6 小时一次）、
  *           updateLine（设置与托盘共用的一句话）、EVERY（查的间隔）。
- * [POS]: 应用内更新。用 NSH 自带的更新器，不自己下载：清单签名、版本只升不降、包的大小与 SHA-256 都由它验。
- *        正式版（v* 发布）与每夜版（main 上每次推送）两个渠道，设置里选，默认正式版。只在启动时、每 6 小时与用户点「检查更新」时联网。
- *        macOS 的授权绑在代码签名上：装之前另验新版本满足正在跑的 Mark 的签名要求，不满足就不装，说「请从源码构建更新」。
+ * [POS]: 应用内更新。用 NSH 自带的更新器，不自己下载：版本只升不降、包的大小与 SHA-256 都由它验。
+ *        更新源是 GitHub 上最新的正式版（nsh.json 的 updater.github，v* 标签的发布；nightly 是预发布，不算）。
+ *        每夜版渠道要一把签清单的钥匙（NSH 的 channels 必须配 publicKey），还没配：source.channels 为 false 时不显示渠道、只查正式版。
+ *        只在启动时、每 6 小时与用户点「检查更新」时联网。
+ *        macOS 的授权绑在代码签名上：本机稳定签名的 Mark 只装同一签名的新版本，不满足就不装，说「请从源码构建更新」；
+ *        ad hoc 签名的（GitHub 下载的）每个构建的授权本来就各算各的，照装，重启后再请用户开一次辅助功能。
  *        拾取中或输入框开着时不装：下好、核对过就等，用户闲下来再装并重启。失败一句话说清，旧版本留着。
  *        开发版与没配更新源的包不查（why 说原因）。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -21,6 +24,7 @@ export const EVERY = 6 * 60 * 60 * 1000; // 每 6 小时查一次
 
 export type Found = { version: string; notes: string | null; url: string; canInstall: boolean };
 export type UpdateSource = {
+  channels: boolean; // 能不能选每夜版（包里配了 updater.channels）
   why(): string | null; // 不查更新的原因（开发版、包里没配更新源）；能查时为 null
   check(channel: Channel): Promise<Found | null>; // 清单签名不对、连不上时拒绝
   download(progress: (fraction: number | null) => void): Promise<void>; // 大小或 SHA-256 不对时拒绝
@@ -28,8 +32,9 @@ export type UpdateSource = {
   install(): Promise<void>; // 装好并重启（不返回）；失败时拒绝，旧版本留着
 };
 
-// ---- 真的更新源：nsh/updater，渠道名对应 nsh.json 的 updater.channels ----
+// ---- 真的更新源：nsh/updater，读 nsh.json 的 updater.github ----
 const real: UpdateSource = {
+  channels: false, // 配了签清单的钥匙与 updater.channels 后改成 true
   why: () =>
     appInfo().development ? "开发版不检查更新" : shellInfo().version === null ? "这个版本没带自动更新，新版本请到 GitHub 下载" : null,
   check: async (channel) => {
@@ -42,6 +47,7 @@ const real: UpdateSource = {
 };
 let source = real;
 export const useUpdateSource = (s: UpdateSource) => (source = s);
+export const channelsOn = () => source.channels;
 
 export type UpdateState =
   | { kind: "off"; why: string }
@@ -76,7 +82,7 @@ export async function checkUpdate(manual: boolean): Promise<UpdateState> {
   if (["checking", "downloading", "waiting", "installing"].includes(before.kind)) return before;
   updateState.set({ kind: "checking" });
   try {
-    const found = await source.check(prefs().channel);
+    const found = await source.check(source.channels ? prefs().channel : "stable");
     updateState.set(found ? { kind: "available", found } : { kind: "latest" });
   } catch (e) {
     if (manual)

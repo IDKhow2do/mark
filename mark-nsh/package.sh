@@ -1,6 +1,6 @@
 #!/bin/sh
-# [INPUT]: 依赖 本机 Apple Development 身份、NSH 0.9.0（连同 Rust 工具链，编 os/ 的 mark-os）、macOS 14+ SDK、Node（sources.mjs）。
-# [OUTPUT]: 生成稳定签名的 .nsh/out/Mark.app：单一进程，系统层 mark-os 链进应用本身。
+# [INPUT]: 依赖 本机 Apple Development 身份、NSH 0.10.1（连同 Rust 工具链，编 os/ 的 mark-os）、macOS 14+ SDK、Node（sources.mjs）。
+# [OUTPUT]: 生成稳定签名的 .nsh/out/Mark.app（单一进程，系统层 mark-os 链进应用本身）与给更新器的 Mark-<版本>-macos-<架构>.tar.gz，并过 probes/mark-package.mjs。
 # [POS]: Mark 的本机打包入口。Info.plist 的键写在 nsh.json 的 macos.infoPlist；这里只负责签名身份与校验。
 # [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 set -eu
@@ -18,7 +18,7 @@ fi
 test "$identity" != "-" || { echo "Mark 不接受临时签名" >&2; exit 1; }
 # 自标注用的「部件 → 文件:行」表随源码重新生成
 node sources.mjs
-nsh package . --target macos --icon icons/Mark.png --sign "$identity"
+nsh package . --target macos --sign "$identity"  # 图标写在 nsh.json 的 icon
 app=.nsh/out/Mark.app
 cp icons/LICENSE "$app/Contents/Resources/Lucide-LICENSE"
 codesign --force --sign "$identity" --timestamp=none "$app"
@@ -29,4 +29,6 @@ case "$requirement" in
     *) codesign --verify --strict -R="$requirement" "$app" ;;
 esac
 codesign --verify --strict --deep "$app"
+# 发布前关卡：图标、版本号、给更新器的压缩包
+node ../probes/mark-package.mjs
 echo "$app"

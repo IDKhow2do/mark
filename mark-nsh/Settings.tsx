@@ -2,7 +2,7 @@
  * [INPUT]: 依赖 prefs 的设置、录快捷键、冲突与开机启动，update 的更新状态与动作，root 的换批注文件夹（changeRoot / rootAsk / rootPath / tilde），Library 的 RootAskBox，
  *           projects 的 reveal，system 的权限查询与打开系统设置，self 的部件登记，design 的组件与变量，NSH 的 appInfo、openUrl、keymap、platform 与 nsh/desktop 的 Window。
  * [OUTPUT]: 提供 SettingsWindow（设置窗口）与 SettingsPage（窗口里的内容，预览铺图用）。
- * [POS]: Mark 的设置：存储位置、快捷键（标注、截图、交出与项目三组全局的，截图里的工具键一组；每行可录、可清除、可恢复默认；按住说话 ⌃ / fn 二选一）、权限（四项的状态与去开启）、通用（开机启动、听写语言）、关于（版本、更新与渠道、源码链接、许可）。
+ * [POS]: Mark 的设置：存储位置、快捷键（标注、截图、交出与项目三组全局的，截图里的工具键一组；每行可录、可清除、可恢复默认；按住说话 ⌃ / fn 二选一）、权限（四项的状态与去开启）、通用（开机启动、听写语言）、关于（版本、更新、配了每夜版时的渠道、源码链接、许可）。
  *        有新版本时「关于」小标题旁一个小点，更新一行写现状（有新版本、下载进度、等标完再装、失败的原因），按钮跟着换（检查更新、更新、再试一次）。
  *        一扇普通窗口（会激活 Mark，菜单栏出现 Mark 的菜单），纸面与面板同一套设计变量。⌘,、托盘、面板底部与审阅下拉的齿轮打开它（入口在 Mark.tsx 与各面板）。
  *        权限在窗口拿到焦点时重查（从系统设置回来就是新的）。
@@ -45,7 +45,7 @@ import {
 } from "./prefs";
 import { os } from "./system";
 import { PREFS, UNDO } from "./ui";
-import { applyUpdate, checkUpdate, hasUpdate, updateLine, updateState, type UpdateState } from "./update";
+import { applyUpdate, channelsOn, checkUpdate, hasUpdate, updateLine, updateState, type UpdateState } from "./update";
 
 export const SETTINGS = { w: 480, h: 640, bar: 38 };
 export const REPO = "https://github.com/IDKhow2do/mark";
@@ -393,20 +393,22 @@ function About() {
           </Label>
         </Row>
         {updateRow(updateState())}
-        <Row label="更新渠道" hint="每夜版跟着最新的改动，可能不稳">
-          <Segment
-            id="updateChannel"
-            value={prefs().channel}
-            options={[
-              { value: "stable", label: "正式版" },
-              { value: "nightly", label: "每夜版" },
-            ]}
-            onChange={(channel) => {
-              savePrefs({ channel });
-              void checkUpdate(true); // 换了渠道就按新渠道查一次
-            }}
-          />
-        </Row>
+        {channelsOn() ? (
+          <Row label="更新渠道" hint="每夜版跟着最新的改动，可能不稳">
+            <Segment
+              id="updateChannel"
+              value={prefs().channel}
+              options={[
+                { value: "stable", label: "正式版" },
+                { value: "nightly", label: "每夜版" },
+              ]}
+              onChange={(channel) => {
+                savePrefs({ channel });
+                void checkUpdate(true); // 换了渠道就按新渠道查一次
+              }}
+            />
+          </Row>
+        ) : null}
         <Row label="源码" hint={REPO.replace("https://", "")}>
           <Button id="settings-repo" label="在 GitHub 上看" action={() => void openUrl(REPO).catch(() => false)} />
         </Row>

@@ -194,15 +194,16 @@ function fill(mock: ReturnType<typeof createMockOS>, count: number) {
   }
 }
 
-// ---- 更新源替身：不联网。preview.update 为 JSON，{version, notes, fail, steps}；fail 选一步出错 ----
+// ---- 更新源替身：不联网。preview.update 为 JSON，{channels, version, notes, fail, steps}；channels 默认 true；fail 选一步出错 ----
 // check：连不上；signature：清单签名不对；download：下到一半断了；badfile：下好的包 SHA-256 不对；signer：签名与这台的 Mark 不同；install：装不上
-type FakeUpdate = { version?: string; notes?: string; fail?: "check" | "signature" | "download" | "badfile" | "signer" | "install"; steps?: number };
+type FakeUpdate = { channels?: boolean; version?: string; notes?: string; fail?: "check" | "signature" | "download" | "badfile" | "signer" | "install"; steps?: number };
 function fakeUpdates(spec: FakeUpdate): UpdateSource {
   const ops: string[] = [];
   const log = (op: string) => (ops.push(op), void Storage.setItem("mock.update", JSON.stringify(ops)));
   const tick = () => new Promise((r) => setTimeout(r, 120));
   const found = spec.version ? { version: spec.version, notes: spec.notes ?? null, url: "https://github.com/IDKhow2do/mark/releases", canInstall: true } : null;
   return {
+    channels: spec.channels ?? true,
     why: () => null,
     check: async (channel) => {
       log("check:" + channel);

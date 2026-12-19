@@ -1,6 +1,7 @@
-# 每次推送：Windows 与 macOS 上类型检查、无头测试、打包。
-# 打包不等测试：测试没全过也出包（测试结果照样标红）。
-# 推到 main：更新预发布「nightly」的下载；推 v* 标签：发正式版。
+# 每次推送：Windows 与 macOS 上类型检查、无头测试、打包，打完过发布前关卡（probes/mark-package.mjs：图标、版本号、给更新器的压缩包）。
+# 打包不等测试：测试没全过也出包（测试结果照样标红）。关卡不过就不出包。
+# 推到 main：更新预发布「nightly」的下载；推 v* 标签：发正式版，并附 latest.json，装好的 Mark 从它自己更新。
+# 更新源是 nsh.json 的 updater.github：只读最新的正式版，nightly 是预发布，不推给更新器。
 name: build
 
 on:
@@ -11,7 +12,7 @@ on:
   workflow_dispatch:
 
 env:
-  NSH_VERSION: v0.9.0
+  NSH_VERSION: v0.10.1
 
 permissions:
   contents: write
@@ -42,16 +43,19 @@ jobs:
       - name: Package
         working-directory: mark-nsh
         run: nsh package . --target windows
+      - name: Release gate (icon, version, update archive)
+        run: node probes/mark-package.mjs
       - name: Collect
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          $zip = Get-ChildItem -Recurse mark-nsh/.nsh/out -Filter *.zip | Select-Object -First 1
-          Copy-Item $zip.FullName dist/Mark-windows-x64.zip
+          Copy-Item mark-nsh/.nsh/out/Mark.zip dist/Mark-windows-x64.zip
+          # 给更新器的包：Mark-<版本>-windows-<架构>.zip
+          Get-ChildItem mark-nsh/.nsh/out -Filter 'Mark-*-windows-*.zip' | Copy-Item -Destination dist
       - uses: actions/upload-artifact@v4
         with:
           name: mark-windows
-          path: dist/Mark-windows-x64.zip
+          path: dist/*.zip
           if-no-files-found: error
       - name: Tests must pass
         if: steps.tests.outcome == 'failure'
@@ -78,17 +82,23 @@ jobs:
         continue-on-error: true
         working-directory: mark-nsh
         run: nsh test .
-      - name: Package (unsigned)
+      # ad hoc 签名（--sign -）：NSH 0.10 起不签名就不写给更新器的压缩包
+      - name: Package (ad hoc signed)
         working-directory: mark-nsh
-        run: nsh package . --target macos
+        run: nsh package . --target macos --sign -
+      - name: Release gate (icon, version, update archive)
+        run: node probes/mark-package.mjs
       - name: Collect
         run: |
           mkdir -p dist
           ditto -c -k --keepParent mark-nsh/.nsh/out/Mark.app dist/Mark-macos-unsigned.zip
+          cp mark-nsh/.nsh/out/Mark-*-macos-*.tar.gz dist/
       - uses: actions/upload-artifact@v4
         with:
           name: mark-macos-unsigned
-          path: dist/Mark-macos-unsigned.zip
+          path: |
+            dist/Mark-macos-unsigned.zip
+            dist/Mark-*-macos-*.tar.gz
           if-no-files-found: error
       - name: Tests must pass
         if: steps.tests.outcome == 'failure'
@@ -100,10 +110,24 @@ jobs:
     if: always() && github.event_name == 'push' && needs.windows.result != 'cancelled' && needs.macos.result != 'cancelled'
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
+      - name: Install NSH
+        run: |
+          curl -fsSL https://github.com/longbridge/nsh/releases/download/$NSH_VERSION/install.sh | sh
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+      # 正式版附清单：装好的 Mark 读 releases/latest/download/latest.json，包的地址钉在这个标签上
+      - name: Update manifest
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          nsh update-manifest dist/Mark-*-windows-*.zip dist/Mark-*-macos-*.tar.gz \
+            --entry mark-nsh \
+            --base-url "https://github.com/${{ github.repository }}/releases/download/${GITHUB_REF_NAME}" \
+            -o dist
+          ls dist
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -114,7 +138,8 @@ jobs:
           ls dist
           notes="Built from ${GITHUB_SHA::7}. Tests — Windows: $WIN, macOS: $MAC.
           Windows: unzip Mark-windows-x64.zip and run Mark.exe (SmartScreen may ask: More info → Run anyway).
-          macOS: unsigned and not notarized; the first launch is blocked: System Settings → Privacy & Security → Open Anyway, then allow Accessibility and Screen Recording. Or build locally with mark-nsh/package.sh."
+          macOS: unzip Mark-macos-unsigned.zip. It is ad hoc signed and not notarized; the first launch is blocked: System Settings → Privacy & Security → Open Anyway, then allow Accessibility and Screen Recording. Or build locally with mark-nsh/package.sh.
+          Installed Mark updates itself from the latest formal release (Settings → About → Update). The Mark-<version>-* archives and latest.json are for the updater."
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             gh release create "$GITHUB_REF_NAME" dist/* --repo "$REPO" --title "Mark $GITHUB_REF_NAME" --notes "$notes"
           else

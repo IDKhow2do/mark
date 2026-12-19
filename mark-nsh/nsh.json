@@ -1,8 +1,9 @@
 {
   "name": "Mark",
   "id": "dev.stem.mark",
-  "version": "0.4.003",
-  "build": 7,
+  "version": "0.4.3",
+  "build": 8,
+  "icon": "icons/Mark.png",
   "application": { "quitMode": "explicit" },
   "schemes": ["mark"],
   "macos": {
@@ -13,6 +14,7 @@
       "NSSpeechRecognitionUsageDescription": "按住 ⌃ 说的话只在这台 Mac 上识别成文字，声音不出这台电脑。"
     }
   },
+  "updater": { "github": "IDKhow2do/mark" },
   "rust": "os",
   "capabilities": {
     "application": true,
