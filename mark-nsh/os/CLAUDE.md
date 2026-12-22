@@ -12,7 +12,7 @@
 - src/fs.rs 纯 Rust 项目文件夹：根目录设置（默认 ~/Mark；setRoot 写进设置后 migrate 不再动它；migrate 把旧的 ~/Documents/Mark 搬过来，同卷改名、跨卷复制核对后删旧的；move_projects 换根目录时用同一套 move_dir 逐组搬，同名的留在原处并写原因，两个根目录互相包含时拒绝）、cloud_place（iCloud 云盘、各家云盘只说家名、同步中的桌面与文稿）、项目、编号、原子写 item JSON 与 mark.md（顶部列应用与 bundle、各张概览图；每条按原话、可搜文字（至多 300 字；截图识别出来的 Item.ocr 改叫「识别的字」，有这种时顶部说一句可能认错、以图为准）、标识（角色、名字、标识、DOM id 与 class；合成的一条逐个列 3a、3b…）、挪动（把 X 挪到 Y，松手处的窗口内 pt）、位置、图排，不写进程号、显示器、全局坐标与时间；改 Mark 本身的批注单列一节，带组件、文件:行与源码目录）、删掉一扇窗口的最后一条时连同它的底图与概览图、安全名字；粘贴图的编号 pasted_number（NNN-paste-k.png 是 #k），mark.md 的说明里「[图片 #k]」写成指向那张图的链接（link_images），delete_shot 只删 shots/ 下没被引用的 png。带单元测试；每条拍过改后图时另写一行「改后」（图与对照的改前图，或没拍成的原因），改后图路径同样只能在项目里。
 - src/snip.rs 截图（类似 PixPin）的暂存与像素：prepare（每次运行第一次清掉上次留下的截屏与钉图，每次截图清掉上一张截屏）、snap（截下一整块屏的原分辨率 PNG 与 1/14 的打码底图）、write_png（先写 .png.part 再换名）、png_size。标注与导出在界面层（ink.ts），这里只出像素。带单元测试。
 - src/update.rs 应用内更新在 macOS 上的最后一道关：NSH 数据目录 updates/ 下最新的一份下好的包（newest_download：整包 download-<sha256>、增量 delta-<sha256>.tar）解到临时目录，用系统的 codesign 验新 app 满足正在跑的 Mark 的指定要求（designated_requirement / satisfies）；正在跑的是 ad hoc 签名、开发运行或核对不了时都拒绝，原因以「请从源码构建更新」结尾。Windows 不验。带单元测试（ad hoc 签的另一个构建满足不了要求）。
-- src/mac/mod.rs macOS 平台函数：权限（四项；麦克风与语音识别没定时先弹系统询问，定过了才开系统设置页）、指针、读屏、框内元素、截图、冻结与切图、识字、剪贴板、按住说话（speech）、在访达显示、choose_folder（NSOpenPanel：只选文件夹、可新建，摆在面板之上）、cloud_place（另问系统「桌面」「文稿」是否在同步：NSURLIsUbiquitousItemKey 或文件提供者的扩展属性）、copy_png（把一张 PNG 放进剪贴板）、save_as（NSSavePanel：带默认文件名、可新建文件夹，摆在截图层之上，补 .png）、take_keyboard（找到盖在给定范围上的 Mark 拾取层面板，becomesKeyOnlyIfNeeded 改为否并 makeKey，不激活应用）。
+- src/mac/mod.rs macOS 平台函数：权限（四项；ad hoc 签名且未获授权时先用 tccutil 清掉旧构建遗留的 cdhash TCC 条目再登记，麦克风与语音识别没定时先弹系统询问，定过了才开系统设置页）、指针、读屏、框内元素、截图、冻结与切图、识字、剪贴板、按住说话（speech）、在访达显示、choose_folder（NSOpenPanel：只选文件夹、可新建，摆在面板之上）、cloud_place（另问系统「桌面」「文稿」是否在同步：NSURLIsUbiquitousItemKey 或文件提供者的扩展属性）、copy_png（把一张 PNG 放进剪贴板）、save_as（NSSavePanel：带默认文件名、可新建文件夹，摆在截图层之上，补 .png）、take_keyboard（找到盖在给定范围上的 Mark 拾取层面板，becomesKeyOnlyIfNeeded 改为否并 makeKey，不激活应用）。
 - src/mac/still.rs 选中即冻结：Still 存原分辨率整屏（window 另把找回的一扇窗口包成 Still）；covered / pixels、region（CoreGraphics 切一块并缩到给定像素，得 RGBA）、write_png / read_png（ImageIO）。写哪几张图归 shots。
 - src/mac/screen.rs CG 窗口列表（按层级排前后：桌面小组件赢不了盖在上面的应用窗口，通知横幅在最前）、显示器（2 s 缓存）、应用信息（10 s 缓存）、Chromium 判定。
 - src/mac/ax.rs Accessibility 读取：一次 IPC 取 11 个属性、子元素、选区，按 pid 打开 Chromium/Electron 网页树。只按 pid 问别的应用，不在系统级元素上做命中（会命中 Mark 自己盖在上面的窗口，同一进程里辅助功能直接在后台线程调进 NSH 的界面）。
@@ -28,7 +28,7 @@
 - src/win/shot.rs BitBlt 截图（WDA_EXCLUDEFROMCAPTURE 暂时排除 Mark 窗口，includeSelf 只排除全屏拾取层）、冻结整屏与 covered / pixels / region / write_png / read_png（像素运算走 frozen，png crate 编解码）、Windows.Media.Ocr、剪贴板图片。
 - examples/probe.rs 人工探针：hit / watch / bench / selection / read / capture / clip，结果打印为 JSON。
 
-依赖方向：lib → types、fs、frozen、shots、snip、update、platform（mac 或 win）。snip → platform（冻结整屏、切图缩小、写 PNG）。update 只用 std 与系统自带的 codesign、tar。shots → frozen、platform。mac/win 只依赖 types、frozen 和 lib 的 Error。fs 与 frozen 不碰平台 API（frozen 只暂存平台的 Still）。
+依赖方向：lib → types、fs、frozen、shots、snip、update、platform（mac 或 win）。snip → platform（冻结整屏、切图缩小、写 PNG）。update 只用 std 与系统自带的 codesign、tar。shots → frozen、platform。mac 另借 update 判定本机 ad hoc .app 签名；mac/win 其余只依赖 types、frozen 和 lib 的 Error。fs 与 frozen 不碰平台 API（frozen 只暂存平台的 Still）。
 
 ## NSH ↔ Rust（NSH 0.10.1）
 

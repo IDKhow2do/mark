@@ -78,8 +78,9 @@ export type Layout = { rect: Rect; lines: TextLine[]; app?: string; when: number
 export const textLines = signal<Layout | null>(null);
 export const selecting = signal<Selection | null>(null);
 
-// 辅助功能授权：每次开始拾取时查一次（便宜，不轮询）。没有时系统层只给整个窗口，提示条上说明并给入口
+// 辅助功能授权：每次开始拾取时查一次；没开时悬停回来也按需复查（不轮询），开好后立刻收起提醒
 export const access = signal(true);
+let accessAt = 0; // 上次检查辅助功能授权的时间
 let epoch = 0; // 退出或重来时作废还没回来的结果
 
 // 丢掉开着的草稿：还没记下的，连同冻结的截图一起释放
@@ -127,6 +128,7 @@ export async function start(options: { text?: boolean; selection?: boolean; keep
   if (at !== epoch) return;
   const allowed = os().permissions();
   access.set(allowed.accessibility);
+  accessAt = Date.now();
   picking.set(true);
   if (selected?.text.trim()) {
     const d = await textDraft(selected);
@@ -146,6 +148,7 @@ export function annotateShot(d: Draft, said = "") {
   pins.set([]);
   textOn.set(false);
   access.set(os().permissions().accessibility);
+  accessAt = Date.now();
   picking.set(true);
   open(d);
   if (!said) return;
@@ -251,6 +254,11 @@ async function pump() {
       continue;
     }
     if (at !== epoch || !hovering()) continue;
+    // 拾取中去系统设置开了辅助功能：拿到深层元素链或间隔够久时复查，已开就立刻收起提醒
+    if (!access() && ((!isMark(target) && target.chain.length > 1) || Date.now() - accessAt >= 500)) {
+      accessAt = Date.now();
+      if (os().permissions().accessibility) access.set(true);
+    }
     // 过时：指针已离开这次结果的最深元素，丢掉，等下一轮
     if (latest && !(target.chain[0] && contains(target.chain[0].frame, latest))) continue;
     shownAt = p;
