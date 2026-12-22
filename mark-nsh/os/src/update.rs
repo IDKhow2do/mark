@@ -1,6 +1,6 @@
 // [INPUT]: 依赖 std 的文件与进程；macOS 上调用系统自带的 /usr/bin/codesign 与 /usr/bin/tar。
 // [OUTPUT]: 提供 update_signer（下好的新版本与正在跑的 Mark 是不是同一个签名；不是时给一句原因），
-//           以及供测试的 keeps_signer / designated_requirement / satisfies / newest_download。
+//           以及供 mac 与测试使用的 own_app / keeps_signer / designated_requirement / satisfies / newest_download。
 // [POS]: 应用内更新在 macOS 上的最后一道关。NSH 的更新器核对清单签名、版本、大小与 SHA-256，装之前只验新 app 的签名「有效」
 //        （ad hoc 也算有效）。可 macOS 的辅助功能、屏幕录制等授权绑在代码签名上：换成没签名或别人签的 Mark，授权全掉。
 //        所以装之前另验一次：正在跑的 Mark 有稳定签名（本机 package.sh 用 Apple Development 签的）时，新 app 必须满足它的
@@ -50,7 +50,7 @@ pub fn newest_download(updates: &Path) -> Option<PathBuf> {
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{designated_requirement, satisfies};
+pub use mac::{designated_requirement, own_app, satisfies};
 
 #[cfg(target_os = "macos")]
 mod mac {
@@ -83,7 +83,7 @@ mod mac {
     }
 
     /// 正在跑的 .app（可执行文件往上找第一个 .app）。开发运行不在 .app 里时为 None。
-    fn own_app() -> Option<PathBuf> {
+    pub fn own_app() -> Option<PathBuf> {
         let exe = std::env::current_exe().ok()?;
         exe.ancestors().find(|p| p.extension().is_some_and(|e| e == "app")).map(Path::to_path_buf)
     }

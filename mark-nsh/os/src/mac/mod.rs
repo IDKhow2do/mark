@@ -1,5 +1,5 @@
-// [INPUT]: 依赖 ax（界面树读取与选区）、hit（悬停命中与框内元素）、capture（截图）、still（选中即冻结）、ocr（识字）、clipboard（剪贴板图片）、screen（窗口与显示器）、speech（按住说话），
-//          以及 AppKit 的 NSWorkspace、NSApplication、NSPanel。
+// [INPUT]: 依赖 ax（界面树读取与选区）、hit（悬停命中与框内元素）、capture（截图）、still（选中即冻结）、ocr（识字）、clipboard（剪贴板图片）、screen（窗口与显示器）、speech（按住说话）、update（判断 ad hoc 签名 .app），
+//          以及 AppKit 的 NSWorkspace、NSApplication、NSPanel 与系统自带的 /usr/bin/tccutil。
 // [OUTPUT]: 提供 macOS 版 permissions、open_permission_settings、pointer、hit_test、selected_text、capture、read_text、
 //           clipboard_image、Still / freeze / keep（冻结现场与落盘）、window（拍改后图：找回一扇窗口单独截）、push_key / listen / heard / stop_listening（按住说话，见 speech）、elements_in、reveal、
 //           choose_folder（NSOpenPanel 选文件夹）、save_as（NSSavePanel 另存为）、copy_png（截图放上剪贴板）、cloud_place（iCloud 与云盘的位置）、take_keyboard（拾取层面板拿键盘，不激活 Mark）、
@@ -30,7 +30,7 @@ use objc2_app_kit::{NSApplication, NSModalResponseOK, NSOpenPanel, NSPanel, NSPo
 use objc2_application_services::{AXIsProcessTrustedWithOptions, kAXTrustedCheckOptionPrompt};
 use objc2_core_foundation::{CFBoolean, CFDictionary, CFString, CFType};
 use objc2_core_graphics::{CGEvent, CGImage, CGRequestScreenCaptureAccess};
-use objc2_foundation::{NSArray, NSNumber, NSString, NSURL, NSURLIsUbiquitousItemKey};
+use objc2_foundation::{NSArray, NSBundle, NSNumber, NSString, NSURL, NSURLIsUbiquitousItemKey};
 
 use crate::types::{Element, PermissionKind, Permissions, Point, Rect, Shot, Size, Target, TextRead};
 use crate::{Error, Result};
@@ -54,9 +54,47 @@ pub fn permissions() -> Permissions {
     }
 }
 
-/// 先向系统登记一次授权请求（让 Mark 出现在列表里），再打开对应面板。
+pub(super) fn tcc_service(kind: PermissionKind) -> &'static str {
+    match kind {
+        PermissionKind::Accessibility => "Accessibility",
+        PermissionKind::Screen => "ScreenCapture",
+        PermissionKind::Microphone => "Microphone",
+        PermissionKind::Speech => "SpeechRecognition",
+    }
+}
+
+/// ad hoc 签名的 .app 返回它的 Bundle ID；稳定签名、未签名或无包标识返回 None。
+pub(super) fn ad_hoc_bundle_id(app: &Path) -> Option<String> {
+    let requirement = crate::update::designated_requirement(app)?;
+    if crate::update::keeps_signer(&requirement) {
+        return None;
+    }
+    let bundle = NSBundle::bundleWithPath(&NSString::from_str(&app.to_string_lossy()))?;
+    bundle.bundleIdentifier().map(|id| id.to_string()).filter(|id| !id.trim().is_empty())
+}
+
+/// ad hoc 签名的包更新后，旧版本的 cdhash 仍留在系统 TCC 里（系统设置里开关仍显示打开，开关拨动也不更新 cdhash），
+/// 导致 tccd 一直以「Failed to match existing code requirement」拒绝。当前未获授权时先清掉过期的 TCC 条目，
+/// 之后的系统登记才会写入新构建的 cdhash。已获授权、稳定签名或开发运行都不动。
+fn reset_stale_tcc(kind: PermissionKind) {
+    let granted = match kind {
+        PermissionKind::Accessibility => ax::trusted(),
+        PermissionKind::Screen => capture::screen_allowed(),
+        PermissionKind::Microphone => speech::microphone_status() == 3,
+        PermissionKind::Speech => speech::speech_status() == 3,
+    };
+    if granted {
+        return;
+    }
+    let Some(app) = crate::update::own_app() else { return };
+    let Some(bundle_id) = ad_hoc_bundle_id(&app) else { return };
+    let _ = std::process::Command::new("/usr/bin/tccutil").args(["reset", tcc_service(kind), &bundle_id]).output();
+}
+
+/// 先向系统登记一次授权请求（让 Mark 出现在列表里；ad hoc 签名且当前未获授权时先清过期 TCC 条目），再打开对应面板。
 /// 麦克风与语音识别还没定时只弹系统的授权框（用户点了「去开启」才弹），定过了再打开面板。
 pub fn open_permission_settings(kind: PermissionKind) -> Result<()> {
+    reset_stale_tcc(kind);
     let pane = match kind {
         PermissionKind::Accessibility => {
             let key: &CFString = unsafe { kAXTrustedCheckOptionPrompt };

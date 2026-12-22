@@ -292,3 +292,52 @@ fn snap_writes_the_whole_screen_at_native_size_and_a_small_blur_base() {
     assert!(!std::path::Path::new(&snap.image).exists() && std::path::Path::new(&again.image).exists());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn tcc_service_matches_macos_tccutil_names() {
+    use crate::types::PermissionKind;
+    assert_eq!(super::tcc_service(PermissionKind::Accessibility), "Accessibility");
+    assert_eq!(super::tcc_service(PermissionKind::Screen), "ScreenCapture");
+    assert_eq!(super::tcc_service(PermissionKind::Microphone), "Microphone");
+    assert_eq!(super::tcc_service(PermissionKind::Speech), "SpeechRecognition");
+}
+
+#[test]
+fn ad_hoc_bundle_id_reads_ad_hoc_app_and_skips_missing_or_incomplete() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+
+    let dir = std::env::temp_dir().join(format!("mark-os-tcc-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let make = |name: &str, bundle_id: Option<&str>, sign: bool| {
+        let app = dir.join(format!("{name}.app"));
+        let macos = app.join("Contents/MacOS");
+        std::fs::create_dir_all(&macos).unwrap();
+        let id_xml = bundle_id.map(|id| format!("<key>CFBundleIdentifier</key><string>{id}</string>")).unwrap_or_default();
+        std::fs::write(
+            app.join("Contents/Info.plist"),
+            format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>run</string>{id_xml}<key>CFBundlePackageType</key><string>APPL</string></dict></plist>"#
+            ),
+        )
+        .unwrap();
+        let exe = macos.join("run");
+        std::fs::write(&exe, "#!/bin/sh\necho ok\n").unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        if sign {
+            let signed = Command::new("/usr/bin/codesign").args(["-s", "-", "--force"]).arg(&app).output().unwrap();
+            assert!(signed.status.success(), "{}", String::from_utf8_lossy(&signed.stderr));
+        }
+        app
+    };
+
+    let ad_hoc = make("AdHoc", Some("dev.mark.tcctest"), true);
+    let no_id = make("NoId", None, true);
+    let unsigned = make("Unsigned", Some("dev.mark.unsigned"), false);
+
+    assert_eq!(super::ad_hoc_bundle_id(&ad_hoc).as_deref(), Some("dev.mark.tcctest"));
+    assert_eq!(super::ad_hoc_bundle_id(&no_id), None);
+    assert_eq!(super::ad_hoc_bundle_id(&unsigned), None);
+    assert_eq!(super::ad_hoc_bundle_id(&dir.join("Missing.app")), None);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
