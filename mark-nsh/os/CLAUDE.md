@@ -15,9 +15,9 @@
 - src/mac/mod.rs macOS 平台函数：权限（四项；ad hoc 签名且未获授权时先用 tccutil 清掉旧构建遗留的 cdhash TCC 条目再登记，麦克风与语音识别没定时先弹系统询问，定过了才开系统设置页）、指针、读屏、框内元素、截图、冻结与切图、识字、剪贴板、按住说话（speech）、在访达显示、choose_folder（NSOpenPanel：只选文件夹、可新建，摆在面板之上）、cloud_place（另问系统「桌面」「文稿」是否在同步：NSURLIsUbiquitousItemKey 或文件提供者的扩展属性）、copy_png（把一张 PNG 放进剪贴板）、save_as（NSSavePanel：带默认文件名、可新建文件夹，摆在截图层之上，补 .png）、take_keyboard（找到盖在给定范围上的 Mark 拾取层面板，becomesKeyOnlyIfNeeded 改为否并 makeKey，不激活应用）。
 - src/mac/still.rs 选中即冻结：Still 存原分辨率整屏（window 另把找回的一扇窗口包成 Still）；covered / pixels、region（CoreGraphics 切一块并缩到给定像素，得 RGBA）、write_png / read_png（ImageIO）。写哪几张图归 shots。
 - src/mac/screen.rs CG 窗口列表（按层级排前后：桌面小组件赢不了盖在上面的应用窗口，通知横幅在最前）、显示器（2 s 缓存）、应用信息（10 s 缓存）、Chromium 判定。
-- src/mac/ax.rs Accessibility 读取：一次 IPC 取 11 个属性、子元素、选区，按 pid 打开 Chromium/Electron 网页树。只按 pid 问别的应用，不在系统级元素上做命中（会命中 Mark 自己盖在上面的窗口，同一进程里辅助功能直接在后台线程调进 NSH 的界面）。
+- src/mac/ax.rs Accessibility 读取：一次 IPC 取 13 个属性、子元素、窗口列表、选区，按 pid 打开 Chromium/Electron 网页树。只按 pid 问别的应用，不在系统级元素上做命中（会命中 Mark 自己盖在上面的窗口，同一进程里辅助功能直接在后台线程调进 NSH 的界面）。
 - src/mac/watchdog.rs 拾取层看门狗，不靠 JS：界面 1.5 秒不报平安、按 Esc 0.6 秒后层还在、NSH 界面代码 panic 时，在主队列上让本进程盖满整屏的窗口不接鼠标并收起；主队列 1 秒不接这个活、层开着时主线程 2 秒不回应、或收起后界面 3 秒仍不报，记日志后直接退出进程（正式的 Mark 请系统稍后重开）。Esc 在本进程里看（主线程活着时），已有输入监控授权时另开线程全局只听。block_main_for_test 只在 MARK_WATCHDOG_TEST=1 时生效。
-- src/mac/hit.rs hitTest：跳过 Mark 的窗口与整屏透明层（Dock、弹横幅时的通知中心），节点缓存、6 ms 预算的深度搜索、链上溯到窗口、慢应用熔断（只在 AX 超时 0.1 s 时；慢而不超时的应用照样给元素）。elements_in：框中心下那扇窗里完整落在框内的元素，广度优先，至多 20 个、限时 150 ms。
+- src/mac/hit.rs hitTest：跳过 Mark 的窗口与整屏透明层（Dock、弹横幅时的通知中心），节点缓存（缓存命中不计入 IPC 预算，预算 20 ms 从 element_at 返回后起算且超预算可回落旧缓存；element_at 落空时回落匹配窗口；命中的缓存句柄若因列表重挂载或滚动失效，先局部失效父容器子列表再重试，避免退回整扇 AXWindow；滚动区 AXScrollArea 裁剪离屏外框）、链上溯到窗口、慢应用熔断（只在 AX 超时 0.1 s 时；慢而不超时的应用照样给元素）。elements_in：框中心下那扇窗里完整落在框内的元素，广度优先，至多 20 个、限时 150 ms。带单测。
 - src/mac/capture.rs ScreenCaptureKit 单帧截图 whole（整块屏，默认排除 Mark 进程，includeSelf 只排除全屏拾取层）、window（按包名与标题找第 0 层的窗口，单独截、不带阴影）、grab 裁切、ImageIO 原子写 PNG。
 - src/mac/speech.rs 按住说话：push_key 读选定的键（⌃ 或 fn）是否单独按着（CoreGraphics 事件源状态，不要授权）；listen 要语音识别与麦克风授权（没定时弹系统框），AVAudioEngine 收音、SFSpeechRecognizer 只在本机识别（zh-CN，本机不支持换 en-US），heard 给边说边出的字与响度，stop_listening 等最终结果；microphone_status / speech_status 只查不弹，ask_microphone / ask_speech 没定时弹系统询问（设置里点「去开启」才调）。类按名字从运行时取，不另加绑定 crate。
 - src/mac/ocr.rs Vision 识字（中简、中繁、英），行框换回全局 pt；layout 另问每个字的框，得出单调的逐字分界 cuts（拿不准的按两边均分）。

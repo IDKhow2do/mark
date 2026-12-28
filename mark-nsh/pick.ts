@@ -15,7 +15,8 @@
  *        没框到字时框留着，框旁说没读到并给「改成框区域」；识字中 Esc 作废一切。失败与提示都写在框旁，不靠把手旁的提示条。
  *        只认全局逻辑点；Stage 把本屏坐标换算后再调用。确认前的内容只在内存里，Esc 即丢。
  *        悬停至多一个读屏在途，指针走远的结果作废（最新者胜）；系统层的结果都要核对 epoch 才生效。
- *        高亮有热区：指针在当前元素外扩 M.slop 内不换到旁边或外层；新元素要停够 M.dwell，或进到它里面 M.slop 以上才换；
+ *        高亮有热区：指针在当前元素外扩 M.slop 内不换到旁边或外层；退回外层容器或落在重叠元素上都要停够 M.dwell 才换，
+ *        快速扫过列表间隙或偶发退回整窗时不闪爆；进到非重叠新元素足够深（M.slop 以上）立刻换；
  *        读屏失败或读到空都不收起高亮。单击选的就是看到的高亮（指针还在它的热区里时）。滑动动画归 Stage。
  *        指向 Mark 自己的批注记为 change-software，截图保留 Mark 的把手与面板。
  *        选中（单击、框完）的那一刻就冻结截图，确认才落盘，放弃即释放；不激活 Mark，前台始终是原应用。
@@ -259,8 +260,13 @@ async function pump() {
       accessAt = Date.now();
       if (os().permissions().accessibility) access.set(true);
     }
-    // 过时：指针已离开这次结果的最深元素，丢掉，等下一轮
-    if (latest && !(target.chain[0] && contains(target.chain[0].frame, latest))) continue;
+    // 过时：指针已离开这次结果的最深元素，或指针仍在移动且结果只是包着当前高亮的外层容器，丢掉，等下一轮
+    if (latest) {
+      const deepest = target.chain[0];
+      if (!deepest || !contains(deepest.frame, latest)) continue;
+      const before = hovered();
+      if (before && isAncestorOf(before, deepest)) continue;
+    }
     shownAt = p;
     show(target, p);
     if (textOn()) warm(target);
@@ -276,38 +282,45 @@ function levelIn(target: Target, before: Hovered | null) {
   return kept > 0 && usefulLevels(target.chain).includes(kept) ? kept : 0;
 }
 
-// ---- 热区：高亮不在控件边缘来回闪 ----
-// 指针还在当前元素外扩 M.slop 的范围里，换到旁边或外层的元素不算数；进到新元素里足够深（离四边都超过 M.slop）立刻换，
-// 否则要在它上面停够 M.dwell 才换（从外层进里层也一样）。读屏失败、结果为空都不收起高亮，除非指针已走出热区
+// ---- 热区：高亮不在控件边缘来回闪，扫过间隙与偶发退回外层容器也不炸框 ----
+// 指针还在当前元素外扩 M.slop 的范围里，换到旁边或外层的元素不算数；退回外层容器（包住当前元素或在其祖先链里）
+// 即使离开热区也要停够 M.dwell 才换，避免扫过列表/段落间隙时闪成整窗或整个滚动区；
+// 进到非重叠新元素里足够深（离四边都超过 M.slop）立刻换，重叠元素或贴边进里层则停够 M.dwell 才换。
+// 读屏失败、结果为空都不收起高亮，除非指针已走出热区
 type Hovered = { target: Target; level: number };
 const lit = (h: Hovered) => h.target.chain[h.level]!;
 const deep = (r: Rect, p: Point) =>
   p.x - r.x > M.slop && r.x + r.w - p.x > M.slop && p.y - r.y > M.slop && r.y + r.h - p.y > M.slop;
 const encloses = (outer: Rect, inner: Rect) =>
   inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.w <= outer.x + outer.w && inner.y + inner.h <= outer.y + outer.h;
+// el 是不是当前高亮的外层容器（包住当前外框，或在当前元素链的更外一级）
+const isAncestorOf = (before: Hovered, el: Element) =>
+  !same(lit(before).frame, el.frame) &&
+  (encloses(el.frame, lit(before).frame) || before.target.chain.slice(before.level + 1).some((e) => sameElement(e, el)));
 let waiting: { next: Hovered; timer: ReturnType<typeof setTimeout> } | null = null;
 function unwait() {
   if (waiting) clearTimeout(waiting.timer);
   waiting = null;
 }
 export type Move = "keep" | "now" | "dwell";
-// 纯规则：当前高亮 now、新结果 next、指针 p，决定不换、立刻换还是停够再换
-export function stickiness(now: Rect | null, next: Rect | null, p: Point): Move {
+// 纯规则：当前高亮 now、新结果 next、指针 p（outer 为 next 是 now 的外层容器），决定不换、立刻换还是停够再换
+export function stickiness(now: Rect | null, next: Rect | null, p: Point, outer = false): Move {
   if (!now) return next ? "now" : "keep";
   const hot = contains(grow(now, M.slop), p);
   if (!next) return hot ? "keep" : "now";
   if (same(now, next)) return "keep";
-  // 外扩范围里：退回外层（它包着当前元素）不算数，外层再大也一样
-  if (hot && encloses(next, now)) return "keep";
+  // 退回外层容器：热区里忽略；离开热区也要停够 M.dwell 才放大，不因扫过间隙或偶发退回整窗而闪爆
+  if (outer || encloses(next, now)) return hot ? "keep" : "dwell";
+  // 热区里换到非子元素（旁边或重叠兄弟）：贴边不算数，重叠则停够再换，防止逐帧来回跳
+  if (hot && !encloses(now, next)) return deep(next, p) ? "dwell" : "keep";
   if (deep(next, p)) return "now";
-  // 外扩范围里：换成旁边的不算数；换成里层的（被当前元素包着）照常停够再换
-  if (hot && !encloses(now, next)) return "keep";
   return "dwell";
 }
 function show(target: Target, p: Point) {
   const before = hovered();
   const next = target.chain.length ? { target, level: levelIn(target, before) } : null;
-  const move = stickiness(before && lit(before).frame, next && lit(next).frame, p);
+  const outer = !!(before && next && isAncestorOf(before, lit(next)));
+  const move = stickiness(before && lit(before).frame, next && lit(next).frame, p, outer);
   if (move === "keep") {
     unwait();
     // 同一个元素：换成新读到的链（祖先可能更全），粒度照旧，不触发重绘

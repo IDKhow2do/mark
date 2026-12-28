@@ -1,5 +1,5 @@
 // [INPUT]: 依赖 ApplicationServices 的 AXUIElement，screen 的窗口与应用查询。
-// [OUTPUT]: 提供 Ax / Key（元素与可哈希键）、trusted、fetch（一次 IPC 读一个元素）、children、element_at、
+// [OUTPUT]: 提供 Ax / Key（元素与可哈希键）、trusted、fetch（一次 IPC 读一个元素）、children、windows、element_at、
 //           open_web_tree、menu_item_at，以及 selected_text、selection_in（原生选区）。
 // [POS]: 在 mac 中封装对别的应用界面树的只读访问。hit 在它上面做悬停命中；唯一的写是给 Chromium 系打开无障碍树。
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -205,8 +205,17 @@ pub(super) fn fetch(el: &AXUIElement) -> Result<Fetched, Slow> {
 
 /// 前 limit 个子元素（AXUIElementCopyAttributeValues 只取一段，大表格不整表传过来）。
 pub(super) fn children(el: &AXUIElement, limit: usize) -> Result<Vec<Ax>, Slow> {
+    attr_elements(el, "AXChildren", limit)
+}
+
+/// 应用的前 limit 扇窗口（element_at 返回空时用于回落搜索匹配窗口）。
+pub(super) fn windows(app: &AXUIElement, limit: usize) -> Result<Vec<Ax>, Slow> {
+    attr_elements(app, "AXWindows", limit)
+}
+
+fn attr_elements(el: &AXUIElement, key: &'static str, limit: usize) -> Result<Vec<Ax>, Slow> {
     let mut out: *const CFArray = std::ptr::null();
-    let err = unsafe { el.copy_attribute_values(&name("AXChildren"), 0, limit as isize, NonNull::from(&mut out)) };
+    let err = unsafe { el.copy_attribute_values(&name(key), 0, limit as isize, NonNull::from(&mut out)) };
     if !check(err)? || out.is_null() {
         return Ok(Vec::new());
     }
