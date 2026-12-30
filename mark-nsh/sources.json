@@ -32,6 +32,6 @@
   "Settings.permissions": "Settings.tsx:256",
   "Settings.shortcuts": "Settings.tsx:224",
   "Settings.storage": "Settings.tsx:100",
-  "SettingsPage": "Settings.tsx:420",
+  "SettingsPage": "Settings.tsx:422",
   "Tab": "Handle.tsx:415"
 }

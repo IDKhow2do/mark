@@ -147,17 +147,40 @@ test("存储位置：更改…走同一套换批注文件夹的流程，问搬�
   expect(ops(app, "reveal")).toEqual(["/Users/mark/别处"]);
 });
 
-test("快捷键分组：标注、截图、交出与项目三组全局的，截图里一组；未设置的写「未设置」", async () => {
+test("快捷键分组：标注、截图、交出与项目三组全局的，截图里一组；交出去默认 ⌥⌘C，其余未设置的写「未设置」", async () => {
   const app = await settings();
   for (const id of ["settings-keys-mark", "settings-keys-shot", "settings-keys-project", "settings-keys-snip"]) expect(app.shows(id)).toBe(true);
   expect(app.accessibility("key-textMark")?.value).toBe("⌥⇧⌘M");
   expect(app.accessibility("key-shotPin")?.value).toBe("⌥⇧W");
-  for (const name of ["pinClip", "handOff", "newGroup", "library"]) {
+  expect(app.accessibility("key-handOff")?.value).toBe("⌥⌘C");
+  expect(app.shows("clear-handOff")).toBe(true);
+  for (const name of ["pinClip", "newGroup", "library"]) {
     expect(app.accessibility("key-" + name)?.value).toBe("未设置");
     expect(app.shows("clear-" + name)).toBe(false);
   }
   expect(app.accessibility("key-shape")?.value).toBe("R");
   expect(app.accessibility("key-eraser")?.value).toBe("E");
+});
+
+test("默认 ⌥⌘C 一键复制当前批注交接内容并提示，把手提示写着 ⌥⌘C；无批注时提示", async () => {
+  const app = await open("./Preview.tsx", { platform: "macos" });
+  await app.waitFor("handle");
+  await app.wait(300);
+  // 把手「交出去」提示显示 ⌥⌘C
+  await app.hover("handle");
+  await app.hover("handoff");
+  await app.wait(TIP * 1.5);
+  await app.waitFor("tip");
+  expect(app.texts()).toContain("⌥⌘C");
+  // 按 ⌥⌘C 复制当前组并合上（件数角标消失）
+  await app.keyboard.press("mod+alt+c");
+  await app.waitFor("text:已复制，下一条进新组");
+  expect(app.clipboard() ?? "").toContain("mark.md");
+  await app.waitUntil(() => !app.shows("count"));
+  // 再按一次（已无批注）：给出提示
+  await app.wait(300);
+  await app.keyboard.press("mod+alt+c");
+  await app.waitFor("text:还没有批注可以交出去");
 });
 
 // 无头里没绑的键到不了录制框（只有 Mark 绑着的键会交给录制），录成新键的规则在 prefs.test.ts；这里预置存下的设置

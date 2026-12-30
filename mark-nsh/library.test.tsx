@@ -264,7 +264,7 @@ test("旧的 ~/Documents/Mark 启动时搬到 ~/Mark：提示一次，当前组�
 test("设置在面板里：快捷键写在列表页底部", async () => {
   const app = await library();
   await app.waitFor("settings");
-  expect(app.texts().some((t) => t.includes("开始标注 ⌥⌘M") && t.includes("⌘Z"))).toBe(true);
+  expect(app.texts().some((t) => t.includes("开始标注 ⌥⌘M") && t.includes("交出去 ⌥⌘C") && t.includes("⌘Z"))).toBe(true);
 });
 
 test("面板右上角有关闭：文件夹页与列表页都有，点了面板收起", async () => {

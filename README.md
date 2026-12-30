@@ -19,7 +19,7 @@ Platforms: macOS 14+ (daily use) and Windows 11 (in testing).
 - **Windows 11:** download `Mark-windows-x64.zip`, unzip, run `Mark.exe`. SmartScreen may warn the first time: More info → Run anyway. No extra permission needed.
 - **macOS 14+:** download `Mark-macos-unsigned.zip`, unzip, move `Mark.app` to Applications. It is not notarized, so the first launch is blocked: open System Settings → Privacy & Security and click **Open Anyway** (or run `xattr -dr com.apple.quarantine /Applications/Mark.app`). Then grant Accessibility and Screen Recording when Mark asks. Each new download of an unsigned build may ask for those two permissions again; build locally (below) for a signed app that keeps them.
 
-下载：Windows 解压后运行 `Mark.exe`；macOS 第一次打开会被拦，到「系统设置 → 隐私与安全性」点「仍要打开」，再按提示开「辅助功能」和「屏幕录制」。快捷键：⌥⌘M（Windows Ctrl+Alt+M）开始标注，⌥W（Windows Ctrl+Alt+A）截图，⌘,（Windows Ctrl+,）设置。
+下载：Windows 解压后运行 `Mark.exe`；macOS 第一次打开会被拦，到「系统设置 → 隐私与安全性」点「仍要打开」，再按提示开「辅助功能」和「屏幕录制」。快捷键：⌥⌘M（Windows Ctrl+Alt+M）开始标注，⌥⌘C（Windows Ctrl+Alt+C）交出去复制，⌥W（Windows Ctrl+Alt+A）截图，⌘,（Windows Ctrl+,）设置。
 
 ## Build from source
 

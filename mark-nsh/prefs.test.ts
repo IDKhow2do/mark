@@ -3,11 +3,11 @@
  * [OUTPUT]: 验证设置的规则：按键事件按物理键位写成快捷键（只按修饰键时不算），规范写法让 ⌘ 与 mod 是同一个；
  *           单按一个键、只带 ⇧、与 Mark 自己的键或系统常用键（截屏、聚焦搜索、拷贝……）相同都不收并写原因；录制收下合法的、Esc 作废；
  *           读设置时认不得或冲突的项回到默认（旧版存在最外层的两个键照读）；截图快捷键默认 ⌥W（Windows Ctrl+Alt+A），与开始标注互不相同，macOS 上存着旧默认 ⌥⌘A 的换成 ⌥W；
- *           八个全局的默认互不相同、四个先不设，截图里七个工具键按首字母；冲突分范围（截图里可单按，不撞固定键、别的工具与全局的）；清除即未设置，恢复默认被占时不换并写原因；听写语言选中的排前面。
+ *           八个全局的默认互不相同、交出去默认 ⌥⌘C（Windows Ctrl+Alt+C，旧设置存着空串自动升级，新设置主动清除后保留空串）、其余三个先不设，截图里七个工具键按首字母；冲突分范围（截图里可单按，不撞固定键、别的工具与全局的）；清除即未设置，恢复默认被占时不换并写原因；听写语言选中的排前面。
  * [POS]: 设置的单测。设置窗口的端到端在 settings.test.tsx。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
-import { platform, Storage } from "nsh";
+import { keymap, platform, Storage } from "nsh";
 import { expect, test } from "nsh/test";
 import {
   canonical,
@@ -133,14 +133,16 @@ test("听写语言：选中的排前面，另一个兜底", () => {
   expect(langsOf("en-US")).toEqual(["en-US", "zh-CN"]);
 });
 
-test("默认：八个全局的互不相同、不撞系统；交出去等四个先不设；截图里七个工具键按首字母", async () => {
+test("默认：八个全局的互不相同、不撞系统；交出去默认 ⌥⌘C，其余三个先不设；截图里七个工具键按首字母", async () => {
   await Storage.removeItem("mark.settings");
   await loadPrefs();
   const keys = prefs().keys;
   const set = SHORTCUTS.filter((k) => keys[k.name]);
   for (const k of set) expect(conflictOf(keys[k.name], k.name)).toBe(null);
   expect(new Set(set.map((k) => canonical(keys[k.name]))).size).toBe(set.length);
-  for (const name of ["pinClip", "handOff", "newGroup", "library"] as const) {
+  expect(keys.handOff).toBe("mod+alt+c");
+  expect(keyLabel("handOff")).toBe(keymap.label("mod+alt+c"));
+  for (const name of ["pinClip", "newGroup", "library"] as const) {
     expect(keys[name]).toBe("");
     expect(keyLabel(name)).toBe("");
   }
@@ -196,6 +198,27 @@ test("清除与恢复默认：清除即未设置并存下；默认的键被别�
   expect(prefs().keys.eraser).toBe("x");
   clearKey("eraser");
   expect(prefs().keys.eraser).toBe("");
+  await Storage.removeItem("mark.settings");
+  await loadPrefs();
+});
+
+test("交出去默认 ⌥⌘C：旧设置里存着空串自动升级，自定义照旧；主动清除后跨启动保持未设置", async () => {
+  // 旧版（无 v 字段）存着 handOff: ""：升级到默认 mod+alt+c
+  await Storage.setItem("mark.settings", JSON.stringify({ keys: { handOff: "" } }));
+  await loadPrefs();
+  expect(prefs().keys.handOff).toBe("mod+alt+c");
+  // 旧版里用户自己改过的键：照旧保留
+  await Storage.setItem("mark.settings", JSON.stringify({ keys: { handOff: "alt+mod+h" } }));
+  await loadPrefs();
+  expect(prefs().keys.handOff).toBe("alt+mod+h");
+  // 新版里主动清除：带版本号存下，重启后保持未设置
+  clearKey("handOff");
+  expect(prefs().keys.handOff).toBe("");
+  await loadPrefs();
+  expect(prefs().keys.handOff).toBe("");
+  // 恢复默认回到 mod+alt+c
+  resetKey("handOff");
+  expect(prefs().keys.handOff).toBe("mod+alt+c");
   await Storage.removeItem("mark.settings");
   await loadPrefs();
 });

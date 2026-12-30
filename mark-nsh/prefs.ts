@@ -9,8 +9,8 @@
  *           截图里的可单按，不撞别的工具键、截图里固定的键与全局键；冲突时给一句话），
  *           talkLabel / TALK_WHY（按住说话的键名与为什么只有 ⌃ 与 fn）、langsOf（听写语言按偏好排）、armShortcut（按设置注册一个全局快捷键，改了即换，未设置不注册）与 taken（被占用时的一句话）、
  *           loginItem / useLoginItem（开机启动的读写，预览换成替身）。
- * [POS]: 设置的状态与规则，不画界面（Settings.tsx 画）。持久化在 Storage "mark.settings"（快捷键在 keys 里；旧版最外层的 start / shot 照读）；根目录不在这里（root.ts 写进系统层的设置）。
- *        全局快捷键八个：开始标注、文字标注、截图、截图并钉住、钉住剪贴板里的图、交出去、新建组、打开项目面板（后四个默认不设）；截图里的工具键七个（默认首字母）。
+ * [POS]: 设置的状态与规则，不画界面（Settings.tsx 画）。持久化在 Storage "mark.settings"（快捷键在 keys 里，v 标记设置版本；旧版最外层的 start / shot 照读）；根目录不在这里（root.ts 写进系统层的设置）。
+ *        全局快捷键八个：开始标注、文字标注、截图、截图并钉住、钉住剪贴板里的图、交出去（默认 ⌥⌘C / Windows Ctrl+Alt+C）、新建组、打开项目面板（其余三个默认不设）；截图里的工具键七个（默认首字母）。
  *        录快捷键时 Mark 的应用内快捷键都让给录制（Mark.tsx 的 appKey 先问 recording），系统级的快捷键暂时注销，录完再按新的注册。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
@@ -56,9 +56,9 @@ export const GLOBAL_KEYS = SHORTCUTS.filter((k) => k.group !== "snip").map((k) =
 export const SNIP_KEYS = SHORTCUTS.filter((k) => k.group === "snip").map((k) => k.name as SnipKey);
 
 export type Prefs = { keys: Keys; talk: TalkKey; lang: Lang; channel: Channel };
-// 默认：开始标注 ⌥⌘M；截图在 macOS 上是 ⌥W（用户定的，一只手按得到），Windows 仍是 Ctrl+Alt+A（Alt+W 是许多应用「窗口」菜单的键，国内截图工具的老习惯也是它）。
+// 默认：开始标注 ⌥⌘M，交出去 ⌥⌘C（Windows 为 Ctrl+Alt+M / Ctrl+Alt+C）；截图在 macOS 上是 ⌥W（用户定的，一只手按得到），Windows 仍是 Ctrl+Alt+A（Alt+W 是许多应用「窗口」菜单的键，国内截图工具的老习惯也是它）。
 // 都不碰系统截屏的 ⇧⌘3/4/5，也不撞微信在 Mac 上的 ⌃⌘A。文字标注、截图并钉住是它俩再加 ⇧。
-// 钉住剪贴板、交出去、新建组、打开项目面板先不设：顺手的 ⌥⌘V / ⌥⌘C / ⌥⌘P / ⌥⌘L 都是访达或常用应用自己的键，全局一占就把它们挡了。
+// 钉住剪贴板、新建组、打开项目面板先不设：顺手的 ⌥⌘V / ⌥⌘P / ⌥⌘L 都是访达或常用应用自己的键，全局一占就把它们挡了。
 // 截图里的工具按首字母：R 矩形（形状）、A 箭头、P 画笔、T 文字、N 编号、M 打码、E 橡皮擦；批注这张图是 ⌘↩（回车是复制，加 ⌘ 是「记成一条」）
 const mac = platform.os === "macos";
 export const DEFAULT_KEYS: Keys = {
@@ -67,7 +67,7 @@ export const DEFAULT_KEYS: Keys = {
   shot: mac ? "alt+w" : "mod+alt+a",
   shotPin: mac ? "alt+shift+w" : "alt+shift+mod+a",
   pinClip: "",
-  handOff: "",
+  handOff: "mod+alt+c",
   newGroup: "",
   library: "",
   shape: "r",
@@ -81,6 +81,7 @@ export const DEFAULT_KEYS: Keys = {
 };
 export const DEFAULTS: Prefs = { keys: DEFAULT_KEYS, talk: "control", lang: "zh-CN", channel: "stable" };
 const KEY = "mark.settings";
+const SETTINGS_VERSION = 2;
 // 旧版 macOS 的截图默认键：存下的还是它，当作没改过，换成新的默认
 const OLD_MAC_DEFAULTS: Partial<Keys> = { shot: "mod+alt+a", shotPin: "alt+shift+mod+a" };
 
@@ -89,11 +90,14 @@ export const prefs = signal<Prefs>(DEFAULTS);
 // 读快捷键：从默认出发逐个换上存下的；空串（未设置）照收，与已排好的冲突就留默认。旧版把开始标注与截图存在最外层
 function validKeys(p: Record<string, unknown>): Keys {
   const saved = (p.keys && typeof p.keys === "object" ? p.keys : {}) as Record<string, unknown>;
+  const version = typeof p.v === "number" ? p.v : 1;
   const keys = { ...DEFAULT_KEYS };
   for (const { name } of SHORTCUTS) {
     const want = saved[name] ?? (name === "start" || name === "shot" ? p[name] : undefined);
     if (typeof want !== "string" || canonical(want) === canonical(keys[name] || "+")) continue;
     if (mac && OLD_MAC_DEFAULTS[name] && canonical(want) === canonical(OLD_MAC_DEFAULTS[name]!)) continue;
+    // 旧版（v < 2）的「交出去」默认未设置，存下的空串当作没改过，升级到默认的 ⌥⌘C（Windows Ctrl+Alt+C）
+    if (version < 2 && name === "handOff" && want === "") continue;
     if (want === "") keys[name] = "";
     else if (!conflictIn(keys, want, name)) keys[name] = canonical(want);
   }
@@ -120,7 +124,7 @@ export async function loadPrefs() {
 export function savePrefs(patch: Partial<Prefs>) {
   const next = { ...prefs(), ...patch };
   prefs.set(next);
-  void Storage.setItem(KEY, JSON.stringify(next));
+  void Storage.setItem(KEY, JSON.stringify({ ...next, v: SETTINGS_VERSION }));
 }
 export const keyOf = (name: ShortcutName) => prefs().keys[name];
 // 写给人看的键名；未设置为空串

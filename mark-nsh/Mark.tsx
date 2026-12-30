@@ -10,7 +10,7 @@
  *           录快捷键时这些应用内快捷键都把按键交给录制（appKey），Esc 只取消录制。
  *           接 mark://reshoot 链接（after 的 openLink：拍改后图），拾取中与截图中另注册系统级 Esc（退出即注销），Windows 选范围时也注册 ↑↓，打开输入框就释放，并读按住说话的键（talk），盖满整屏的层开着时向系统层的看门狗报平安（guard），
  *           global 为 false 时不注册系统级快捷键，shortcut 为 false 时只不注册这八个系统级快捷键（注册的改了设置即换，录制中让出来）；
- *           macOS 的应用菜单（标准菜单加「设置…」），菜单栏图标（开始批注、截图、钉住剪贴板里的图（只在点了才读剪贴板）、项目，设了快捷键的写上、设置…、检查更新（有新版本时写版本号，点了去设置）、退出），完成启动（先读设置；macOS 上没开辅助功能时每个版本第一次启动替用户打开授权那一页；开始查更新，再把旧的 ~/Documents/Mark 搬到 ~/Mark，提示一次）。另供 ToastChip、toastAt 给预览铺用。
+ *           macOS 的应用菜单（标准菜单加「设置…」），菜单栏图标（开始批注、截图、钉住剪贴板里的图（只在点了才读剪贴板）、交出去、项目，设了快捷键的写上、设置…、检查更新（有新版本时写版本号，点了去设置）、退出），完成启动（先读设置；macOS 上没开辅助功能时每个版本第一次启动替用户打开授权那一页；开始查更新，再把旧的 ~/Documents/Mark 搬到 ~/Mark，提示一次）。另供 ToastChip、toastAt 给预览铺用。
  * [POS]: Mark 的装配点。App.tsx 与 Preview.tsx 只差在用哪一个系统层，二者都调用这里。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
@@ -355,6 +355,7 @@ export function launch(root: () => JSX.Element = Mark, options: { global?: boole
         { label: "开始批注", shortcut: keyOf("start") || undefined, onSelect: () => start({ selection: true }) },
         { label: "截图", shortcut: keyOf("shot") || undefined, onSelect: () => void startSnip() },
         { label: "钉住剪贴板里的图", shortcut: keyOf("pinClip") || undefined, onSelect: () => void pinClipboard() },
+        { label: "交出去", shortcut: keyOf("handOff") || undefined, onSelect: () => void handOff() },
         { label: "项目", shortcut: keyOf("library") || undefined, onSelect: () => openLibrary() },
         { label: "设置…", shortcut: PREFS, onSelect: showSettings },
         { label: newVersion() ? `有新版本 ${newVersion()}…` : "检查更新", onSelect: () => void checkFromTray() },
